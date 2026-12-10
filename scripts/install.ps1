@@ -1,0 +1,102 @@
+# Audited, zero-dependency installer for Evitern on Windows (PowerShell 5.1+ / 7+).
+# Auto-detects CPU architecture, verifies SHA-256 before extraction, installs to
+# %LOCALAPPDATA%\Evitern\bin, and adds that folder to the user PATH if missing.
+$ErrorActionPreference = "Stop"
+
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.ServicePointManager]::SecurityProtocol
+} catch {
+    # PowerShell Core uses modern OS TLS defaults automatically.
+}
+
+$DefaultRepo = "__EVITERN_DEFAULT_REPO__"
+$DefaultVersion = "__EVITERN_DEFAULT_VERSION__"
+
+$Repo = if ($env:EVITERN_REPO) { $env:EVITERN_REPO } else { $DefaultRepo }
+$Version = if ($env:EVITERN_VERSION) { $env:EVITERN_VERSION } else { $DefaultVersion }
+$InstallDir = if ($env:EVITERN_INSTALL_DIR) { $env:EVITERN_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "Evitern\bin" }
+
+if ([string]::IsNullOrWhiteSpace($Repo) -or $Repo -like "*DEFAULT_REPO__*") {
+    throw "EVITERN_REPO must be set to '<owner>/<repo>' when running install.ps1 directly from source."
+}
+
+$ArchRaw = ""
+try {
+    $ArchRaw = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToUpperInvariant()
+} catch {
+    $ArchRaw = ($env:PROCESSOR_ARCHITECTURE).ToUpperInvariant()
+}
+
+switch ($ArchRaw) {
+    "ARM64" { $Platform = "windows-arm64" }
+    "X64"   { $Platform = "windows-x64" }
+    "AMD64" { $Platform = "windows-x64" }
+    default { throw "Unsupported Windows architecture '$ArchRaw'. Supported: X64, ARM64." }
+}
+
+if ([string]::IsNullOrWhiteSpace($Version) -or $Version -eq "latest" -or $Version -like "*DEFAULT_VERSION__*") {
+    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "evitern-installer" }
+    $Version = $release.tag_name
+    if ([string]::IsNullOrWhiteSpace($Version)) {
+        throw "Could not resolve latest release tag for $Repo."
+    }
+}
+
+$Archive = "evitern-$Version-$Platform.zip"
+$BaseUrl = "https://github.com/$Repo/releases/download/$Version"
+$TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("evitern-install-" + [System.Guid]::NewGuid().ToString("N"))
+
+New-Item -ItemType Directory -Path $TempDir -Force | Out-Null
+try {
+    $ArchivePath = Join-Path $TempDir $Archive
+    $SumsPath = Join-Path $TempDir "SHA256SUMS.txt"
+
+    Write-Host "Downloading $Archive ($Version)..."
+    Invoke-WebRequest -Uri "$BaseUrl/$Archive" -OutFile $ArchivePath -UseBasicParsing
+    Invoke-WebRequest -Uri "$BaseUrl/SHA256SUMS.txt" -OutFile $SumsPath -UseBasicParsing
+
+    $ExpectedHash = $null
+    foreach ($line in (Get-Content -Path $SumsPath)) {
+        $trimmed = $line.Trim()
+        if ($trimmed -match '^([0-9a-fA-F]{64})\s+\*?(.+)$') {
+            if ($Matches[2].Trim() -eq $Archive) {
+                $ExpectedHash = $Matches[1].ToLowerInvariant()
+                break
+            }
+        }
+    }
+
+    if (-not $ExpectedHash) {
+        throw "Checksum for $Archive not found in SHA256SUMS.txt."
+    }
+
+    $ActualHash = (Get-FileHash -Path $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($ActualHash -ne $ExpectedHash) {
+        throw "SHA-256 verification failed for $Archive (expected $ExpectedHash, got $ActualHash)."
+    }
+
+    $ExtractDir = Join-Path $TempDir "extract"
+    Expand-Archive -Path $ArchivePath -DestinationPath $ExtractDir -Force
+
+    New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+    Copy-Item -Path (Join-Path $ExtractDir "evitern.exe") -Destination (Join-Path $InstallDir "evitern.exe") -Force
+
+    $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if (-not $UserPath) { $UserPath = "" }
+    $PathEntries = $UserPath -split ';' | Where-Object { $_ -ne "" }
+    $AlreadyInPath = $PathEntries | Where-Object { $_.TrimEnd('\').Equals($InstallDir.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase) }
+
+    if (-not $AlreadyInPath) {
+        $NewUserPath = if ([string]::IsNullOrWhiteSpace($UserPath)) { $InstallDir } else { "$UserPath;$InstallDir" }
+        [Environment]::SetEnvironmentVariable("Path", $NewUserPath, "User")
+        $env:Path = "$InstallDir;$env:Path"
+        Write-Host "Added $InstallDir to your user PATH."
+    }
+
+    Write-Host "Installed evitern.exe to $(Join-Path $InstallDir 'evitern.exe')."
+    Write-Host "Run 'evitern init' to connect your AI provider and start."
+} finally {
+    if (Test-Path $TempDir) {
+        Remove-Item -Recurse -Force $TempDir
+    }
+}

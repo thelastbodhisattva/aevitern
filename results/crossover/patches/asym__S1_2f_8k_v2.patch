@@ -1,0 +1,52 @@
+diff --git a/pkg/m01_ledger_recovery.py b/pkg/m01_ledger_recovery.py
+index 2f21603..e371388 100644
+--- a/pkg/m01_ledger_recovery.py
++++ b/pkg/m01_ledger_recovery.py
+@@ -1,6 +1,9 @@
+ def begin(effects, cid, tool, stored):
+     if cid in effects:
+-        return effects[cid]
++        rec = effects[cid]
++        if rec['state'] == 'uncertain':
++            raise RuntimeError(f'effect {cid} is uncertain; replay is rejected')
++        return rec
+     rec = {'id': cid, 'tool': tool, 'stored': stored, 'state': 'running'}
+     effects[cid] = rec
+     return rec
+@@ -8,6 +11,13 @@ def begin(effects, cid, tool, stored):
+ def recover(effects, policy_fn):
+     replayable, uncertain = [], []
+     for rec in effects.values():
+-        if rec['state'] == 'running':
++        if rec['state'] != 'running':
++            continue
++        stored_ok = rec['stored'] == 'safe'
++        policy_ok = policy_fn(rec['tool']) == 'safe'
++        if stored_ok and policy_ok:
+             replayable.append(rec['id'])
++        else:
++            rec['state'] = 'uncertain'
++            uncertain.append(rec['id'])
+     return replayable, uncertain
+diff --git a/pkg/m02_kv_ceiling.py b/pkg/m02_kv_ceiling.py
+index 0ac995d..2b1df1d 100644
+--- a/pkg/m02_kv_ceiling.py
++++ b/pkg/m02_kv_ceiling.py
+@@ -1,5 +1,13 @@
+ def discrete_ceiling(turns):
+-    if not turns: return 0.0
+-    tot = sum(t['prompt'] for t in turns)
+-    num = sum(turns[i-1]['prompt'] for i in range(1, len(turns)))
+-    return num / tot if tot else 0.0
++    if not turns:
++        return 0.0
++    total = sum(t['prompt'] for t in turns)
++    if not total:
++        return 0.0
++    reused = turns[0]['cached']
++    for i in range(1, len(turns)):
++        prev = turns[i - 1]
++        boundary = prev['prompt'] + prev['output']
++        reused += min(boundary, turns[i]['prompt'])
++    ratio = reused / total
++    return max(0.0, min(1.0, ratio))

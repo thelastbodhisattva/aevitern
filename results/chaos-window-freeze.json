@@ -1,0 +1,9 @@
+{
+  "turns_tested": 12,
+  "byte_identical_prefix_pct": 100.0,
+  "trailing_notices_emitted": 36,
+  "prompt_cache_key_stable": true,
+  "gcd_locked_page": 256,
+  "simulated_kv_efficiency_pct": 98.9010989010989,
+  "passed": true
+}

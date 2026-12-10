@@ -1,0 +1,19 @@
+{
+  "stratum": "S1_2f_8k",
+  "k_files": 2,
+  "task_id": "S1_2f_8k_v2",
+  "arm": "solo_minimax_m4",
+  "passed": true,
+  "repairs_used": 0,
+  "p0_tokens": 7486,
+  "warm_kv_hit_pct": 0.0,
+  "cold_prefill_calls": 1,
+  "cost_usd": 0.0082335,
+  "coordinator_tokens": 8273,
+  "worker_tokens": 0,
+  "total_net_ms": 8911,
+  "t_llm_ms": 8429,
+  "t_exec_ms": 482,
+  "anti_leak_verified": true,
+  "patch_path": "results/crossover/patches/solo__S1_2f_8k_v2.patch"
+}

@@ -1,0 +1,19 @@
+{
+  "stratum": "S4_12f_68k",
+  "k_files": 12,
+  "task_id": "S4_12f_68k_v1",
+  "arm": "asymmetric_90_10",
+  "passed": false,
+  "repairs_used": 1,
+  "p0_tokens": 74357,
+  "warm_kv_hit_pct": 99.64153296386809,
+  "cold_prefill_calls": 1,
+  "cost_usd": 0.03493034,
+  "coordinator_tokens": 5347,
+  "worker_tokens": 981329,
+  "total_net_ms": 85696,
+  "t_llm_ms": 84119,
+  "t_exec_ms": 1577,
+  "anti_leak_verified": true,
+  "patch_path": "results/crossover/patches/asym__S4_12f_68k_v1.patch"
+}

@@ -1,0 +1,48 @@
+{
+  "probe": "cold-kv",
+  "model": "deepseek-v4.1-flash",
+  "turns": [
+    {
+      "prompt_tokens": 11307,
+      "cached_tokens": 0,
+      "output_tokens": 20
+    },
+    {
+      "prompt_tokens": 11330,
+      "cached_tokens": 11264,
+      "output_tokens": 19
+    },
+    {
+      "prompt_tokens": 11353,
+      "cached_tokens": 11264,
+      "output_tokens": 14
+    },
+    {
+      "prompt_tokens": 11376,
+      "cached_tokens": 11264,
+      "output_tokens": 32
+    },
+    {
+      "prompt_tokens": 11396,
+      "cached_tokens": 11264,
+      "output_tokens": 32
+    },
+    {
+      "prompt_tokens": 11416,
+      "cached_tokens": 11392,
+      "output_tokens": 32
+    }
+  ],
+  "raw_warm_kv_hit_pct": 99.25621142585852,
+  "discrete_ceiling_pct": 83.39200328551732,
+  "kv_efficiency_pct": 99.28414387476914,
+  "closed_form_ceiling_pct": 99.80830783299919,
+  "gcd_state": {
+    "Locked": {
+      "page_size": 1024,
+      "locked_epoch": 1
+    }
+  },
+  "gcd_page_size": 1024,
+  "prompt_cache_key": "evk_35bf7653a824fc94a0c989960eb13d8d"
+}

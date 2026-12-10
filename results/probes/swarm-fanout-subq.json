@@ -1,0 +1,33 @@
+{
+  "probe": "swarm-fanout",
+  "warmup_state": {
+    "Warm": {
+      "prefix_sha256": "710276d95cb804edc279b40e5e3f65ee22dd081b6bfa58728ef6a17bff480359",
+      "cold_prefill_calls": 1
+    }
+  },
+  "warmup_usage": {
+    "prompt_tokens": 107550,
+    "cached_tokens": 0,
+    "output_tokens": 16
+  },
+  "worker_usages": [
+    {
+      "prompt_tokens": 107557,
+      "cached_tokens": 107520,
+      "output_tokens": 32
+    },
+    {
+      "prompt_tokens": 107557,
+      "cached_tokens": 107520,
+      "output_tokens": 32
+    },
+    {
+      "prompt_tokens": 107557,
+      "cached_tokens": 107520,
+      "output_tokens": 32
+    }
+  ],
+  "swarm_warm_kv_hit_pct": 99.96559963554208,
+  "cold_prefill_calls": 1
+}

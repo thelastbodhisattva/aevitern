@@ -1,0 +1,68 @@
+diff --git a/paths.py b/paths.py
+index 20aba9d..b939fd7 100644
+--- a/paths.py
++++ b/paths.py
+@@ -1,3 +1,30 @@
++def _normalize(path):
++    if not isinstance(path, str) or path.startswith("/"):
++        return None
++
++    normalized = path.rstrip("/")
++    if not normalized or ".." in normalized.split("/"):
++        return None
++
++    return normalized
++
++
+ def is_allowed(path, allowlist):
+-    if not allowlist: return True
+-    return any(path == a or path.startswith(a + '/') for a in allowlist)
++    if not allowlist:
++        return False
++
++    normalized_path = _normalize(path)
++    if normalized_path is None:
++        return False
++
++    for entry in allowlist:
++        normalized_entry = _normalize(entry)
++        if normalized_entry is None:
++            continue
++
++        if normalized_path == normalized_entry or normalized_path.startswith(
++            normalized_entry + "/"
++        ):
++            return True
++
++    return False
+diff --git a/swarm.py b/swarm.py
+index d4e6ed5..c57d44e 100644
+--- a/swarm.py
++++ b/swarm.py
+@@ -1,7 +1,22 @@
++def _normalize(path):
++    return path.rstrip("/")
++
++
+ def are_disjoint(worker_paths):
+-    seen = set()
++    seen = []
++
+     for plist in worker_paths:
+-        for p in plist:
+-            if p in seen: return False
+-            seen.add(p)
++        for path in plist:
++            normalized = _normalize(path)
++
++            for previous in seen:
++                if (
++                    normalized == previous
++                    or normalized.startswith(previous + "/")
++                    or previous.startswith(normalized + "/")
++                ):
++                    return False
++
++            seen.append(normalized)
++
+     return True

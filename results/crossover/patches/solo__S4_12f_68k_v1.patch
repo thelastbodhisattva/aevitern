@@ -1,0 +1,417 @@
+diff --git a/pkg/m01_ledger_recovery.py b/pkg/m01_ledger_recovery.py
+index 2f21603..6cdea06 100644
+--- a/pkg/m01_ledger_recovery.py
++++ b/pkg/m01_ledger_recovery.py
+@@ -1,13 +1,39 @@
+ def begin(effects, cid, tool, stored):
+-    if cid in effects:
+-        return effects[cid]
+-    rec = {'id': cid, 'tool': tool, 'stored': stored, 'state': 'running'}
+-    effects[cid] = rec
+-    return rec
++    """Start an effect, or return its existing record when replay is safe."""
++    existing = effects.get(cid)
++    if existing is not None:
++        if existing["state"] == "uncertain":
++            raise RuntimeError(f"Effect {cid!r} is uncertain and cannot be replayed")
++        return existing
++
++    record = {
++        "id": cid,
++        "tool": tool,
++        "stored": stored,
++        "state": "running",
++    }
++    effects[cid] = record
++    return record
++
+ 
+ def recover(effects, policy_fn):
+-    replayable, uncertain = [], []
+-    for rec in effects.values():
+-        if rec['state'] == 'running':
+-            replayable.append(rec['id'])
++    """Recover interrupted effects according to storage and tool policy."""
++    replayable = []
++    uncertain = []
++
++    for record in effects.values():
++        if record["state"] != "running":
++            continue
++
++        is_replayable = (
++            record["stored"] == "safe"
++            and policy_fn(record["tool"]) == "safe"
++        )
++
++        if is_replayable:
++            replayable.append(record["id"])
++        else:
++            record["state"] = "uncertain"
++            uncertain.append(record["id"])
++
+     return replayable, uncertain
+diff --git a/pkg/m02_kv_ceiling.py b/pkg/m02_kv_ceiling.py
+index 0ac995d..f22ff69 100644
+--- a/pkg/m02_kv_ceiling.py
++++ b/pkg/m02_kv_ceiling.py
+@@ -1,5 +1,20 @@
+ def discrete_ceiling(turns):
+-    if not turns: return 0.0
+-    tot = sum(t['prompt'] for t in turns)
+-    num = sum(turns[i-1]['prompt'] for i in range(1, len(turns)))
+-    return num / tot if tot else 0.0
++    """Return the discrete KV-cache ceiling as a ratio in [0.0, 1.0]."""
++    if not turns:
++        return 0.0
++
++    total_prompt_tokens = sum(turn["prompt"] for turn in turns)
++    if total_prompt_tokens <= 0:
++        return 0.0
++
++    reusable_tokens = turns[0]["cached"]
++    reusable_tokens += sum(
++        min(
++            turns[index - 1]["prompt"] + turns[index - 1]["output"],
++            turns[index]["prompt"],
++        )
++        for index in range(1, len(turns))
++    )
++
++    ceiling = reusable_tokens / total_prompt_tokens
++    return min(1.0, max(0.0, ceiling))
+diff --git a/pkg/m03_gcd_detector.py b/pkg/m03_gcd_detector.py
+index fac7a5c..5515126 100644
+--- a/pkg/m03_gcd_detector.py
++++ b/pkg/m03_gcd_detector.py
+@@ -1,4 +1,39 @@
+ import math
++
++KNOWN_PAGE_SIZES = (1088, 1024, 512, 256, 128, 64, 32, 16)
++
++
+ def detect_page_size(samples, floor=32):
+-    vals = [s for s in samples if s >= floor]
+-    return math.gcd(*vals) if vals else None
++    """Detect the largest plausible page size from a sample sequence."""
++    valid = [sample for sample in samples if sample >= floor]
++    if len(valid) < 4:
++        return None
++
++    candidates = set(KNOWN_PAGE_SIZES)
++
++    for index, left in enumerate(valid):
++        if left > 4096:
++            continue
++        for right in valid[index + 1:]:
++            if right > 4096 or left == right:
++                continue
++
++            candidate = math.gcd(left, right)
++            if floor <= candidate <= 4096:
++                candidates.add(candidate)
++
++    required_count = (3 * len(valid) + 3) // 4
++    last_four = valid[-4:]
++
++    for candidate in sorted(candidates, reverse=True):
++        divides_enough = sum(
++            sample % candidate == 0 for sample in valid
++        ) >= required_count
++        divides_last_four = all(
++            sample % candidate == 0 for sample in last_four
++        )
++
++        if divides_enough and divides_last_four:
++            return candidate
++
++    return None
+diff --git a/pkg/m04_optchat_due.py b/pkg/m04_optchat_due.py
+index c29741f..a67c346 100644
+--- a/pkg/m04_optchat_due.py
++++ b/pkg/m04_optchat_due.py
+@@ -1,2 +1,4 @@
+ def pair_due(total_t, level, start_idx):
+-    return (total_t - start_idx) / (2 ** level)
++    """Return the number of turns until the next optimization pair is due."""
++    last = start_idx + 2 * (2 ** level) - 1
++    return (total_t - last) / (2 ** level)
+diff --git a/pkg/m05_optchat_prune.py b/pkg/m05_optchat_prune.py
+index 2ce1d14..3f7b09d 100644
+--- a/pkg/m05_optchat_prune.py
++++ b/pkg/m05_optchat_prune.py
+@@ -1,2 +1,7 @@
+ def prune_covered(entries, covered_until):
+-    return list(entries)
++    """Return entries not fully covered by the optimized prefix."""
++    return [
++        entry
++        for entry in entries
++        if entry["span_last"] >= covered_until
++    ]
+diff --git a/pkg/m06_allowlist_paths.py b/pkg/m06_allowlist_paths.py
+index 7a4900e..ff92803 100644
+--- a/pkg/m06_allowlist_paths.py
++++ b/pkg/m06_allowlist_paths.py
+@@ -1,3 +1,46 @@
++def _normalize_relative_path(path):
++    """Normalize a relative path or return None when it is unsafe."""
++    if not isinstance(path, str):
++        return None
++
++    normalized = path.replace("\\", "/")
++
++    while normalized.startswith("./"):
++        normalized = normalized[2:]
++
++    normalized = normalized.rstrip("/")
++
++    if not normalized or normalized.startswith("/"):
++        return None
++
++    segments = normalized.split("/")
++    if any(segment in ("", ".", "..") for segment in segments):
++        return None
++
++    return "/".join(segments)
++
++
+ def is_write_allowed(path, allowlist):
+-    if not allowlist: return True
+-    return any(path == a or path.startswith(a + '/') for a in allowlist)
++    """Return whether path is covered by a normalized relative allowlist."""
++    if not allowlist:
++        return False
++
++    normalized_path = _normalize_relative_path(path)
++    if normalized_path is None:
++        return False
++
++    for allowed in allowlist:
++        if allowed == "*":
++            return True
++
++        normalized_allowed = _normalize_relative_path(allowed)
++        if normalized_allowed is None:
++            continue
++
++        if normalized_path == normalized_allowed:
++            return True
++
++        if normalized_path.startswith(normalized_allowed + "/"):
++            return True
++
++    return False
+diff --git a/pkg/m07_disjoint_swarm.py b/pkg/m07_disjoint_swarm.py
+index ef57436..5f3bb7c 100644
+--- a/pkg/m07_disjoint_swarm.py
++++ b/pkg/m07_disjoint_swarm.py
+@@ -1,7 +1,56 @@
++def _normalize_path(path):
++    """Normalize a relative worker path, returning None when invalid."""
++    if not isinstance(path, str):
++        return None
++
++    normalized = path.replace("\\", "/")
++
++    while normalized.startswith("./"):
++        normalized = normalized[2:]
++
++    normalized = normalized.rstrip("/")
++
++    if not normalized or normalized.startswith("/"):
++        return None
++
++    segments = normalized.split("/")
++    if any(segment in ("", ".", "..") for segment in segments):
++        return None
++
++    return "/".join(segments)
++
++
++def _overlaps(left, right):
++    """Return whether two normalized paths are identical or nested."""
++    return (
++        left == right
++        or left.startswith(right + "/")
++        or right.startswith(left + "/")
++    )
++
++
+ def validate_disjoint_paths(worker_paths):
+-    seen = set()
+-    for plist in worker_paths:
+-        for p in plist:
+-            if p in seen: return False
+-            seen.add(p)
++    """Validate that every worker owns a non-empty, disjoint path set."""
++    normalized_workers = []
++
++    for paths in worker_paths:
++        if not paths:
++            return False
++
++        normalized_paths = []
++        for path in paths:
++            normalized = _normalize_path(path)
++            if normalized is None:
++                return False
++            normalized_paths.append(normalized)
++
++        normalized_workers.append(normalized_paths)
++
++    for index, current_paths in enumerate(normalized_workers):
++        for other_paths in normalized_workers[index + 1:]:
++            for current in current_paths:
++                for other in other_paths:
++                    if _overlaps(current, other):
++                        return False
++
+     return True
+diff --git a/pkg/m08_window_freeze.py b/pkg/m08_window_freeze.py
+index e885713..73079bb 100644
+--- a/pkg/m08_window_freeze.py
++++ b/pkg/m08_window_freeze.py
+@@ -1,15 +1,32 @@
+-import hashlib, json
++import hashlib
++import json
++
++
+ class WindowRegistry:
++    """Keep the active prefix frozen while queuing changes for the next epoch."""
++
+     def __init__(self):
+         self.epoch = 1
+         self.live = {}
+         self.notices = []
++        self._pending = []
++
+     def prefix_hash(self):
+-        return hashlib.sha256(json.dumps(self.live, sort_keys=True).encode()).hexdigest()
++        return hashlib.sha256(
++            json.dumps(self.live, sort_keys=True).encode()
++        ).hexdigest()
++
+     def add_mid_window(self, name, desc):
+-        self.live[name] = desc
++        self._pending.append((name, desc))
++        self.notices.append({"name": name, "desc": desc})
++
+     def drain_notices(self):
+-        out, self.notices = list(self.notices), []
+-        return out
++        notices, self.notices = self.notices, []
++        return notices
++
+     def advance_epoch(self):
++        for name, desc in self._pending:
++            self.live[name] = desc
++
++        self._pending.clear()
+         self.epoch += 1
+diff --git a/pkg/m09_interval_union.py b/pkg/m09_interval_union.py
+index 4c60869..2b530f1 100644
+--- a/pkg/m09_interval_union.py
++++ b/pkg/m09_interval_union.py
+@@ -1,5 +1,27 @@
+ def interval_union_ms(intervals):
+-    return sum(max(0, e - s) for s, e in intervals)
++    """Return the union length of valid intervals without double-counting."""
++    valid = sorted(
++        (start, end)
++        for start, end in intervals
++        if end > start
++    )
++    if not valid:
++        return 0
++
++    total = 0
++    current_start, current_end = valid[0]
++
++    for start, end in valid[1:]:
++        if start <= current_end:
++            current_end = max(current_end, end)
++        else:
++            total += current_end - current_start
++            current_start, current_end = start, end
++
++    total += current_end - current_start
++    return total
++
+ 
+ def stagger_ms(idx):
+-    return 0
++    """Return the staggered delay for a worker index."""
++    return 1000 + 250 * idx
+diff --git a/pkg/m10_eta_cost.py b/pkg/m10_eta_cost.py
+index 6d0c813..c5b07db 100644
+--- a/pkg/m10_eta_cost.py
++++ b/pkg/m10_eta_cost.py
+@@ -1,6 +1,17 @@
+ def ratio_of_totals_eta(trials):
+-    vals = [(1.0 if t['passed'] else 0.0) / t['cost'] for t in trials if t['cost'] > 0]
+-    return sum(vals) / len(vals) if vals else 0.0
++    """Return accepted trials divided by the total cost of all trials."""
++    total_cost = sum(trial["cost"] for trial in trials)
++    if total_cost <= 0:
++        return 0.0
++
++    accepted_count = sum(1 for trial in trials if trial["passed"])
++    return accepted_count / total_cost
++
+ 
+ def worker_share_pct(coord_tok, worker_tok):
+-    return 0.0
++    """Return the workers' percentage of combined coordinator/worker tokens."""
++    total_tokens = coord_tok + worker_tok
++    if total_tokens <= 0:
++        return 0.0
++
++    return worker_tok / total_tokens * 100.0
+diff --git a/pkg/m11_secret_scrubber.py b/pkg/m11_secret_scrubber.py
+index 897a538..bda0e07 100644
+--- a/pkg/m11_secret_scrubber.py
++++ b/pkg/m11_secret_scrubber.py
+@@ -1,3 +1,12 @@
+ import re
++
++_SECRET_PATTERN = re.compile(
++    r"(?<![A-Za-z0-9_-])"
++    r"(?:oc_sk_[A-Za-z0-9_-]{14,}|sk-[A-Za-z0-9_-]{17,})"
++    r"(?![A-Za-z0-9_-])"
++)
++
++
+ def scrub_secrets(text):
+-    return re.sub(r'[A-Za-z0-9_-]{16,}', '[REDACTED]', text)
++    """Redact supported secret tokens while preserving SHA-256 digests."""
++    return _SECRET_PATTERN.sub("[REDACTED]", text)
+diff --git a/pkg/m12_report_truncation.py b/pkg/m12_report_truncation.py
+index 78bff53..22c3744 100644
+--- a/pkg/m12_report_truncation.py
++++ b/pkg/m12_report_truncation.py
+@@ -1,5 +1,21 @@
++import math
++
++
++def _estimate_tokens(text):
++    return math.ceil(len(text) / 4)
++
++
+ def bound_report(text, ref, max_tokens=240, edge_tokens=80):
+-    return text, False
++    """Bound a report while retaining its head, tail, and zoom reference."""
++    if _estimate_tokens(text) <= max_tokens:
++        return text, False
++
++    edge_chars = edge_tokens * 4
++    marker = f"\n...[truncated; see tools.zoom({ref})]...\n"
++    bounded = text[:edge_chars] + marker + text[-edge_chars:]
++    return bounded, True
++
+ 
+ def working_ledger_fits(entries, cap=500):
+-    return True
++    """Return whether the estimated token count of all entries fits the cap."""
++    return sum(_estimate_tokens(entry) for entry in entries) <= cap

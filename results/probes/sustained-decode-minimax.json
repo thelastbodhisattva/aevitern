@@ -1,0 +1,18 @@
+{
+  "probe": "sustained-decode",
+  "model": "minimax-m4",
+  "usage": {
+    "prompt_tokens": 252,
+    "cached_tokens": 128,
+    "output_tokens": 2906
+  },
+  "throughput": {
+    "ttft_ms": 7342.246504000001,
+    "sustained_decode_tps": 61.56467804635626,
+    "end_to_end_wall_tps": 52.259649558433914,
+    "visible_tokens": 2486,
+    "total_wall_s": 47.570162085
+  },
+  "wall_ms": 47570,
+  "finish_reason": "stop"
+}

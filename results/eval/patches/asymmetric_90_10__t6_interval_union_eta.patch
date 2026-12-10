@@ -1,0 +1,38 @@
+diff --git a/efficiency.py b/efficiency.py
+index 8aad48b..6c01d92 100644
+--- a/efficiency.py
++++ b/efficiency.py
+@@ -1,4 +1,4 @@
+ def ratio_of_totals_eta(trials):
+-    # BUG: computes mean of per-task ratios instead of ratio of totals
+-    vals = [(1.0 if t['passed'] else 0.0) / t['cost'] for t in trials if t['cost'] > 0]
+-    return sum(vals) / len(vals) if vals else 0.0
++    total_work = sum(1.0 for t in trials if t['passed'])
++    total_cost = sum(t['cost'] for t in trials)
++    return total_work / total_cost if total_cost > 0 else 0.0
+diff --git a/timing.py b/timing.py
+index 27f7150..2b46ef3 100644
+--- a/timing.py
++++ b/timing.py
+@@ -1,3 +1,19 @@
+ def interval_union(intervals):
+-    # BUG: sums raw durations, double-counting overlapping concurrent calls
+-    return sum(max(0, e - s) for s, e in intervals)
++    valid = [(s, e) for s, e in intervals if e > s]
++    if not valid:
++        return 0
++
++    valid.sort(key=lambda interval: interval[0])
++
++    total = 0
++    current_start, current_end = valid[0]
++
++    for start, end in valid[1:]:
++        if start <= current_end:
++            current_end = max(current_end, end)
++        else:
++            total += current_end - current_start
++            current_start, current_end = start, end
++
++    total += current_end - current_start
++    return total

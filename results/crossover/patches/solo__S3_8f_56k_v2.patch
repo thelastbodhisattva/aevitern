@@ -1,0 +1,337 @@
+diff --git a/pkg/m01_ledger_recovery.py b/pkg/m01_ledger_recovery.py
+index 2f21603..1366c22 100644
+--- a/pkg/m01_ledger_recovery.py
++++ b/pkg/m01_ledger_recovery.py
+@@ -1,13 +1,40 @@
+ def begin(effects, cid, tool, stored):
+-    if cid in effects:
+-        return effects[cid]
+-    rec = {'id': cid, 'tool': tool, 'stored': stored, 'state': 'running'}
++    """Begin an effect unless it is uncertain and therefore unsafe to replay."""
++    rec = effects.get(cid)
++    if rec is not None:
++        if rec['state'] == 'uncertain':
++            raise RuntimeError(f"effect {cid!r} is uncertain and cannot be replayed")
++        return rec
++
++    rec = {
++        'id': cid,
++        'tool': tool,
++        'stored': stored,
++        'state': 'running',
++    }
+     effects[cid] = rec
+     return rec
+ 
++
+ def recover(effects, policy_fn):
+-    replayable, uncertain = [], []
++    """Classify interrupted effects as replayable or uncertain.
++
++    An interrupted effect is replayable only when both its storage state and
++    its tool policy explicitly allow replay. All other running effects are
++    marked uncertain so that a later ``begin`` call rejects them.
++    """
++    replayable = []
++    uncertain = []
++
+     for rec in effects.values():
+-        if rec['state'] == 'running':
++        if rec['state'] != 'running':
++            continue
++
++        if rec['stored'] == 'safe' and policy_fn(rec['tool']) == 'safe':
++            rec['state'] = 'replayable'
+             replayable.append(rec['id'])
++        else:
++            rec['state'] = 'uncertain'
++            uncertain.append(rec['id'])
++
+     return replayable, uncertain
+diff --git a/pkg/m02_kv_ceiling.py b/pkg/m02_kv_ceiling.py
+index 0ac995d..a55c9e1 100644
+--- a/pkg/m02_kv_ceiling.py
++++ b/pkg/m02_kv_ceiling.py
+@@ -1,5 +1,19 @@
+ def discrete_ceiling(turns):
+-    if not turns: return 0.0
+-    tot = sum(t['prompt'] for t in turns)
+-    num = sum(turns[i-1]['prompt'] for i in range(1, len(turns)))
+-    return num / tot if tot else 0.0
++    """Return the fraction of prompt tokens eligible for KV-cache reuse."""
++    if not turns:
++        return 0.0
++
++    prompt_total = sum(turn['prompt'] for turn in turns)
++    if not prompt_total:
++        return 0.0
++
++    reusable = turns[0]['cached']
++    reusable += sum(
++        min(
++            turns[index - 1]['prompt'] + turns[index - 1]['output'],
++            turns[index]['prompt'],
++        )
++        for index in range(1, len(turns))
++    )
++
++    return min(1.0, max(0.0, reusable / prompt_total))
+diff --git a/pkg/m03_gcd_detector.py b/pkg/m03_gcd_detector.py
+index 33d0807..7e0c052 100644
+--- a/pkg/m03_gcd_detector.py
++++ b/pkg/m03_gcd_detector.py
+@@ -1,4 +1,42 @@
+-import math
++from itertools import combinations
++from math import gcd
++
++KNOWN_PAGE_SIZES = (1088, 1024, 512, 256, 128, 64, 32, 16)
++MAX_PAGE_SIZE = 4096
++
++
+ def detect_page_size(samples, floor=16):
+-    vals = [s for s in samples if s >= floor]
+-    return math.gcd(*vals) if vals else None
++    """Detect the largest page size supported by the recent valid samples.
++
++    A candidate must divide at least 75% of all valid samples and every one
++    of the last four valid samples. At least four valid samples are required.
++    """
++    valid = [sample for sample in samples if sample >= floor]
++    if len(valid) < 4:
++        return None
++
++    candidates = set(KNOWN_PAGE_SIZES)
++
++    for left, right in combinations(valid, 2):
++        if left == right:
++            continue
++
++        candidate = gcd(left, right)
++        if floor <= candidate <= MAX_PAGE_SIZE:
++            candidates.add(candidate)
++
++    required = len(valid) * 3 / 4
++    recent = valid[-4:]
++
++    for candidate in sorted(candidates, reverse=True):
++        if candidate < floor:
++            continue
++
++        covered = sum(sample % candidate == 0 for sample in valid)
++        if covered < required:
++            continue
++
++        if all(sample % candidate == 0 for sample in recent):
++            return candidate
++
++    return None
+diff --git a/pkg/m04_optchat_due.py b/pkg/m04_optchat_due.py
+index c29741f..7eedc80 100644
+--- a/pkg/m04_optchat_due.py
++++ b/pkg/m04_optchat_due.py
+@@ -1,2 +1,5 @@
+ def pair_due(total_t, level, start_idx):
+-    return (total_t - start_idx) / (2 ** level)
++    """Return the pair's due position at the requested tree level."""
++    pair_span = 2 ** level
++    last = start_idx + 2 * pair_span - 1
++    return (total_t - last) / pair_span
+diff --git a/pkg/m05_optchat_prune.py b/pkg/m05_optchat_prune.py
+index 2ce1d14..a7cb508 100644
+--- a/pkg/m05_optchat_prune.py
++++ b/pkg/m05_optchat_prune.py
+@@ -1,2 +1,7 @@
+ def prune_covered(entries, covered_until):
+-    return list(entries)
++    """Return entries not yet covered, preserving their original order."""
++    return [
++        entry
++        for entry in entries
++        if entry['span_last'] >= covered_until
++    ]
+diff --git a/pkg/m06_allowlist_paths.py b/pkg/m06_allowlist_paths.py
+index 7a4900e..f0e8233 100644
+--- a/pkg/m06_allowlist_paths.py
++++ b/pkg/m06_allowlist_paths.py
+@@ -1,3 +1,54 @@
++import posixpath
++import re
++
++
++_DRIVE_PREFIX = re.compile(r'^[A-Za-z]:/')
++
++
++def _normalize_relative_path(path):
++    """Normalize a relative path, or return None when it is unsafe."""
++    if not isinstance(path, str):
++        return None
++
++    normalized_input = path.replace('\\', '/')
++    if not normalized_input or '\x00' in normalized_input:
++        return None
++
++    if normalized_input.startswith('/') or _DRIVE_PREFIX.match(normalized_input):
++        return None
++
++    parts = normalized_input.split('/')
++    if '..' in parts:
++        return None
++
++    normalized = posixpath.normpath(normalized_input)
++    if normalized in ('', '.', '..') or normalized.startswith('../'):
++        return None
++
++    return normalized
++
++
+ def is_write_allowed(path, allowlist):
+-    if not allowlist: return True
+-    return any(path == a or path.startswith(a + '/') for a in allowlist)
++    """Return whether a safe relative path is permitted by the allowlist."""
++    if not allowlist:
++        return False
++
++    normalized_path = _normalize_relative_path(path)
++    if normalized_path is None:
++        return False
++
++    for allowed in allowlist:
++        if allowed == '*':
++            return True
++
++        normalized_allowed = _normalize_relative_path(allowed)
++        if normalized_allowed is None:
++            continue
++
++        if normalized_path == normalized_allowed:
++            return True
++
++        if normalized_path.startswith(normalized_allowed + '/'):
++            return True
++
++    return False
+diff --git a/pkg/m07_disjoint_swarm.py b/pkg/m07_disjoint_swarm.py
+index ef57436..e7e7182 100644
+--- a/pkg/m07_disjoint_swarm.py
++++ b/pkg/m07_disjoint_swarm.py
+@@ -1,7 +1,66 @@
++import posixpath
++import re
++
++
++_DRIVE_PREFIX = re.compile(r'^[A-Za-z]:/')
++
++
++def _normalize_path(path):
++    """Normalize a worker path, returning None for unsafe paths."""
++    if not isinstance(path, str):
++        return None
++
++    normalized_input = path.replace('\\', '/')
++    if not normalized_input or '\x00' in normalized_input:
++        return None
++
++    if normalized_input.startswith('/') or _DRIVE_PREFIX.match(normalized_input):
++        return None
++
++    parts = normalized_input.split('/')
++    if '..' in parts:
++        return None
++
++    normalized = posixpath.normpath(normalized_input)
++    if normalized in ('', '.', '..') or normalized.startswith('../'):
++        return None
++
++    return normalized
++
++
++def _overlaps(left, right):
++    """Return whether either normalized path contains the other."""
++    return (
++        left == right
++        or left.startswith(right + '/')
++        or right.startswith(left + '/')
++    )
++
++
+ def validate_disjoint_paths(worker_paths):
+-    seen = set()
+-    for plist in worker_paths:
+-        for p in plist:
+-            if p in seen: return False
+-            seen.add(p)
++    """Return whether every worker has valid, mutually disjoint paths."""
++    normalized_workers = []
++
++    for paths in worker_paths:
++        if not paths:
++            return False
++
++        normalized_paths = []
++        for path in paths:
++            normalized = _normalize_path(path)
++            if normalized is None:
++                return False
++            normalized_paths.append(normalized)
++
++        normalized_workers.append(normalized_paths)
++
++    for index, current_paths in enumerate(normalized_workers):
++        for later_paths in normalized_workers[index + 1:]:
++            if any(
++                _overlaps(current, later)
++                for current in current_paths
++                for later in later_paths
++            ):
++                return False
++
+     return True
+diff --git a/pkg/m08_window_freeze.py b/pkg/m08_window_freeze.py
+index e885713..1e78d6b 100644
+--- a/pkg/m08_window_freeze.py
++++ b/pkg/m08_window_freeze.py
+@@ -1,15 +1,38 @@
+-import hashlib, json
++import hashlib
++import json
++
++
+ class WindowRegistry:
++    """Keep the active prefix frozen while staging mid-window additions."""
++
+     def __init__(self):
+         self.epoch = 1
+         self.live = {}
++        self._pending = {}
+         self.notices = []
++
+     def prefix_hash(self):
+-        return hashlib.sha256(json.dumps(self.live, sort_keys=True).encode()).hexdigest()
++        """Return the hash of the committed prefix for the active epoch."""
++        payload = json.dumps(self.live, sort_keys=True)
++        return hashlib.sha256(payload.encode()).hexdigest()
++
+     def add_mid_window(self, name, desc):
+-        self.live[name] = desc
++        """Stage an addition and queue a notice without changing the prefix."""
++        self._pending[name] = desc
++        self.notices.append({
++            'name': name,
++            'desc': desc,
++            'epoch': self.epoch,
++        })
++
+     def drain_notices(self):
+-        out, self.notices = list(self.notices), []
+-        return out
++        """Return and clear all queued notices."""
++        notices, self.notices = self.notices, []
++        return notices
++
+     def advance_epoch(self):
++        """Commit staged additions and begin the next epoch."""
++        if self._pending:
++            self.live.update(self._pending)
++            self._pending = {}
+         self.epoch += 1

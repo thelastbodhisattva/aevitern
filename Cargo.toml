@@ -1,0 +1,51 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/evitern-core",
+    "crates/evitern-runtime",
+    "crates/evitern-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+
+[workspace.dependencies]
+blake3 = "1.8"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.5", features = ["derive"] }
+crossterm = "0.29"
+flate2 = "1.1"
+libc = "0.2"
+ratatui = "0.30"
+regex = "1.11"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "gzip", "json", "stream"] }
+rquickjs = { version = "0.9", features = ["futures", "bindgen"] }
+rusqlite = { version = "0.35", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["preserve_order"] }
+sha2 = "0.10"
+thiserror = "2.0"
+tokio = { version = "1.45", features = ["full"] }
+toml = "0.8"
+uuid = { version = "1.16", features = ["v4", "v7", "serde"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,127 @@
+diff --git a/pkg/m01_ledger_recovery.py b/pkg/m01_ledger_recovery.py
+index 2f21603..15de049 100644
+--- a/pkg/m01_ledger_recovery.py
++++ b/pkg/m01_ledger_recovery.py
+@@ -1,6 +1,9 @@
+ def begin(effects, cid, tool, stored):
+     if cid in effects:
+-        return effects[cid]
++        rec = effects[cid]
++        if rec['state'] == 'uncertain':
++            raise RuntimeError(f"effect {cid} is uncertain. Replay is rejected.")
++        return rec
+     rec = {'id': cid, 'tool': tool, 'stored': stored, 'state': 'running'}
+     effects[cid] = rec
+     return rec
+@@ -8,6 +11,15 @@ def begin(effects, cid, tool, stored):
+ def recover(effects, policy_fn):
+     replayable, uncertain = [], []
+     for rec in effects.values():
+-        if rec['state'] == 'running':
+-            replayable.append(rec['id'])
++        state = rec['state']
++        if state == 'running':
++            stored_safe = rec['stored'] == 'safe'
++            policy_safe = policy_fn(rec['tool']) == 'safe'
++            if stored_safe and policy_safe:
++                replayable.append(rec['id'])
++            else:
++                rec['state'] = 'uncertain'
++                uncertain.append(rec['id'])
++        elif state == 'uncertain':
++            uncertain.append(rec['id'])
+     return replayable, uncertain
+diff --git a/pkg/m02_kv_ceiling.py b/pkg/m02_kv_ceiling.py
+index 0ac995d..a63ef66 100644
+--- a/pkg/m02_kv_ceiling.py
++++ b/pkg/m02_kv_ceiling.py
+@@ -1,5 +1,17 @@
+ def discrete_ceiling(turns):
+-    if not turns: return 0.0
+-    tot = sum(t['prompt'] for t in turns)
+-    num = sum(turns[i-1]['prompt'] for i in range(1, len(turns)))
+-    return num / tot if tot else 0.0
++    if not turns:
++        return 0.0
++    total = sum(t['prompt'] for t in turns)
++    if total <= 0:
++        return 0.0
++    numerator = turns[0].get('cached', 0)
++    for i in range(1, len(turns)):
++        prev = turns[i - 1]
++        limit = prev['prompt'] + prev.get('output', 0)
++        numerator += min(limit, turns[i]['prompt'])
++    ratio = numerator / total
++    if ratio < 0.0:
++        return 0.0
++    if ratio > 1.0:
++        return 1.0
++    return ratio
+diff --git a/pkg/m03_gcd_detector.py b/pkg/m03_gcd_detector.py
+index 33d0807..932d335 100644
+--- a/pkg/m03_gcd_detector.py
++++ b/pkg/m03_gcd_detector.py
+@@ -1,4 +1,52 @@
+ import math
++
++# Known page sizes in the architecture. Descending order helps the scan.
++KNOWN_PAGES = [1088, 1024, 512, 256, 128, 64, 32, 16]
++
++
++def _collect_candidates(valid, floor):
++    """Build the candidate set. Use known pages and distinct-pair GCDs."""
++    cands = set()
++
++    # Known pages are always candidates. Keep pages at or above the floor.
++    for page in KNOWN_PAGES:
++        if page >= floor:
++            cands.add(page)
++
++    # Distinct-pair GCDs avoid self-GCD lock from identical samples.
++    n = len(valid)
++    for i in range(n):
++        for j in range(i + 1, n):
++            a, b = valid[i], valid[j]
++            if a == b:
++                continue
++            g = math.gcd(a, b)
++            if floor <= g <= 4096:
++                cands.add(g)
++    return cands
++
++
+ def detect_page_size(samples, floor=16):
+-    vals = [s for s in samples if s >= floor]
+-    return math.gcd(*vals) if vals else None
++    # Drop samples below the floor. They are noise.
++    valid = [s for s in samples if s >= floor]
++
++    # Need at least 4 valid samples. The last 4 are the stable tail.
++    if len(valid) < 4:
++        return None
++
++    last4 = valid[-4:]
++    needed = 0.75 * len(valid)
++    cands = _collect_candidates(valid, floor)
++
++    # Try the largest candidate first.
++    for cand in sorted(cands, reverse=True):
++        if cand <= 0:
++            continue
++        # The candidate must divide all last-4 samples.
++        if not all(s % cand == 0 for s in last4):
++            continue
++        # The candidate must divide at least 75% of valid samples.
++        hits = sum(1 for s in valid if s % cand == 0)
++        if hits >= needed:
++            return cand
++    return None
+diff --git a/pkg/m04_optchat_due.py b/pkg/m04_optchat_due.py
+index c29741f..2cedbd9 100644
+--- a/pkg/m04_optchat_due.py
++++ b/pkg/m04_optchat_due.py
+@@ -1,2 +1,3 @@
+ def pair_due(total_t, level, start_idx):
+-    return (total_t - start_idx) / (2 ** level)
++    last = start_idx + 2 * (2 ** level) - 1
++    return (total_t - last) / (2 ** level)

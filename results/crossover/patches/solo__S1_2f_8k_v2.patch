@@ -1,0 +1,76 @@
+diff --git a/pkg/m01_ledger_recovery.py b/pkg/m01_ledger_recovery.py
+index 2f21603..1f614f5 100644
+--- a/pkg/m01_ledger_recovery.py
++++ b/pkg/m01_ledger_recovery.py
+@@ -1,13 +1,35 @@
+ def begin(effects, cid, tool, stored):
++    """Begin an effect, rejecting any attempt to replay an uncertain effect."""
+     if cid in effects:
+-        return effects[cid]
+-    rec = {'id': cid, 'tool': tool, 'stored': stored, 'state': 'running'}
+-    effects[cid] = rec
+-    return rec
++        record = effects[cid]
++        if record["state"] == "uncertain":
++            raise RuntimeError(f"effect {cid!r} is uncertain and cannot be replayed")
++        return record
++
++    record = {
++        "id": cid,
++        "tool": tool,
++        "stored": stored,
++        "state": "running",
++    }
++    effects[cid] = record
++    return record
++
+ 
+ def recover(effects, policy_fn):
+-    replayable, uncertain = [], []
+-    for rec in effects.values():
+-        if rec['state'] == 'running':
+-            replayable.append(rec['id'])
++    """Classify interrupted effects as replayable or uncertain."""
++    replayable = []
++    uncertain = []
++
++    for record in effects.values():
++        if record["state"] != "running":
++            continue
++
++        if record["stored"] == "safe" and policy_fn(record["tool"]) == "safe":
++            record["state"] = "replayable"
++            replayable.append(record["id"])
++        else:
++            record["state"] = "uncertain"
++            uncertain.append(record["id"])
++
+     return replayable, uncertain
+diff --git a/pkg/m02_kv_ceiling.py b/pkg/m02_kv_ceiling.py
+index 0ac995d..1563f09 100644
+--- a/pkg/m02_kv_ceiling.py
++++ b/pkg/m02_kv_ceiling.py
+@@ -1,5 +1,19 @@
+ def discrete_ceiling(turns):
+-    if not turns: return 0.0
+-    tot = sum(t['prompt'] for t in turns)
+-    num = sum(turns[i-1]['prompt'] for i in range(1, len(turns)))
+-    return num / tot if tot else 0.0
++    """Compute the cacheable-token ceiling across a sequence of turns."""
++    if not turns:
++        return 0.0
++
++    total_prompt_tokens = sum(turn["prompt"] for turn in turns)
++    if total_prompt_tokens <= 0:
++        return 0.0
++
++    cacheable_tokens = turns[0]["cached"]
++    cacheable_tokens += sum(
++        min(
++            turns[index - 1]["prompt"] + turns[index - 1]["output"],
++            turns[index]["prompt"],
++        )
++        for index in range(1, len(turns))
++    )
++
++    return min(1.0, max(0.0, cacheable_tokens / total_prompt_tokens))

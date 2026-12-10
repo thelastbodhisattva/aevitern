@@ -1,0 +1,19 @@
+{
+  "stratum": "S4_12f_68k",
+  "k_files": 12,
+  "task_id": "S4_12f_68k_v1",
+  "arm": "solo_minimax_m4",
+  "passed": true,
+  "repairs_used": 0,
+  "p0_tokens": 68001,
+  "warm_kv_hit_pct": 99.17921559289552,
+  "cold_prefill_calls": 1,
+  "cost_usd": 0.08657990000000002,
+  "coordinator_tokens": 420699,
+  "worker_tokens": 0,
+  "total_net_ms": 46653,
+  "t_llm_ms": 46367,
+  "t_exec_ms": 286,
+  "anti_leak_verified": true,
+  "patch_path": "results/crossover/patches/solo__S4_12f_68k_v1.patch"
+}

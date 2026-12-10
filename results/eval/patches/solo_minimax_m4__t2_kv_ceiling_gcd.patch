@@ -1,0 +1,71 @@
+diff --git a/gcd_mod.py b/gcd_mod.py
+index 483e082..42bc76e 100644
+--- a/gcd_mod.py
++++ b/gcd_mod.py
+@@ -1,4 +1,36 @@
+ import math
++
++
++KNOWN_PAGES = (1088, 1024, 512, 256, 128, 64, 32, 16)
++
++
+ def detect_gcd(samples):
+-    # BUG: self-gcd locks 2048 when all samples are 2048
+-    return math.gcd(*samples) if samples else None
++    samples = list(samples)
++    if not samples:
++        return None
++
++    required_matches = (3 * len(samples) + 3) // 4
++
++    def has_required_support(candidate):
++        if candidate <= 0:
++            return False
++        return sum(sample % candidate == 0 for sample in samples) >= required_matches
++
++    for page in KNOWN_PAGES:
++        if has_required_support(page):
++            return page
++
++    # Only consider GCDs of distinct values, never gcd(a, a).
++    distinct = sorted(set(samples))
++    candidates = {
++        math.gcd(left, right)
++        for index, left in enumerate(distinct)
++        for right in distinct[index + 1:]
++        if left != right
++    }
++
++    for candidate in sorted(candidates, reverse=True):
++        if has_required_support(candidate):
++            return candidate
++
++    return None
+diff --git a/metrics.py b/metrics.py
+index bbc95e7..b97912f 100644
+--- a/metrics.py
++++ b/metrics.py
+@@ -1,6 +1,18 @@
+ def discrete_ceiling(turns):
+-    if not turns: return 0.0
+-    tot = sum(t['prompt'] for t in turns)
+-    # BUG: ignores output tokens O_{t-1} and turn 0 seed
+-    num = sum(turns[i-1]['prompt'] for i in range(1, len(turns)))
+-    return num / tot if tot else 0.0
++    if not turns:
++        return 0.0
++
++    total_prompt = sum(turn['prompt'] for turn in turns)
++    if not total_prompt:
++        return 0.0
++
++    reusable = turns[0].get('cached', 0)
++    reusable += sum(
++        min(
++            turns[i - 1]['prompt'] + turns[i - 1]['output'],
++            turns[i]['prompt'],
++        )
++        for i in range(1, len(turns))
++    )
++
++    return min(1.0, reusable / total_prompt)

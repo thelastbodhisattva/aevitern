@@ -1,0 +1,19 @@
+{
+  "stratum": "S3_8f_56k",
+  "k_files": 8,
+  "task_id": "S3_8f_56k_v0",
+  "arm": "asymmetric_90_10",
+  "passed": true,
+  "repairs_used": 1,
+  "p0_tokens": 60671,
+  "warm_kv_hit_pct": 99.54927087936368,
+  "cold_prefill_calls": 1,
+  "cost_usd": 0.023777556000000002,
+  "coordinator_tokens": 3278,
+  "worker_tokens": 557105,
+  "total_net_ms": 62708,
+  "t_llm_ms": 61126,
+  "t_exec_ms": 1582,
+  "anti_leak_verified": true,
+  "patch_path": "results/crossover/patches/asym__S3_8f_56k_v0.patch"
+}

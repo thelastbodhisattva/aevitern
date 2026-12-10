@@ -1,0 +1,290 @@
+diff --git a/pkg/m01_ledger_recovery.py b/pkg/m01_ledger_recovery.py
+index 2f21603..b762d6f 100644
+--- a/pkg/m01_ledger_recovery.py
++++ b/pkg/m01_ledger_recovery.py
+@@ -1,13 +1,26 @@
+ def begin(effects, cid, tool, stored):
+-    if cid in effects:
+-        return effects[cid]
++    existing = effects.get(cid)
++    if existing is not None:
++        if existing['state'] == 'uncertain':
++            raise RuntimeError(f"effect {cid!r} is uncertain and cannot be replayed")
++        return existing
++
+     rec = {'id': cid, 'tool': tool, 'stored': stored, 'state': 'running'}
+     effects[cid] = rec
+     return rec
+ 
++
+ def recover(effects, policy_fn):
+     replayable, uncertain = [], []
++
+     for rec in effects.values():
+-        if rec['state'] == 'running':
++        if rec['state'] != 'running':
++            continue
++
++        if rec['stored'] == 'safe' and policy_fn(rec['tool']) == 'safe':
+             replayable.append(rec['id'])
++        else:
++            rec['state'] = 'uncertain'
++            uncertain.append(rec['id'])
++
+     return replayable, uncertain
+diff --git a/pkg/m02_kv_ceiling.py b/pkg/m02_kv_ceiling.py
+index 0ac995d..4f1f5a9 100644
+--- a/pkg/m02_kv_ceiling.py
++++ b/pkg/m02_kv_ceiling.py
+@@ -1,5 +1,18 @@
+ def discrete_ceiling(turns):
+-    if not turns: return 0.0
+-    tot = sum(t['prompt'] for t in turns)
+-    num = sum(turns[i-1]['prompt'] for i in range(1, len(turns)))
+-    return num / tot if tot else 0.0
++    if not turns:
++        return 0.0
++
++    total_prompt = sum(turn['prompt'] for turn in turns)
++    if total_prompt <= 0:
++        return 0.0
++
++    reusable = turns[0]['cached']
++    reusable += sum(
++        min(
++            turns[i - 1]['prompt'] + turns[i - 1]['output'],
++            turns[i]['prompt'],
++        )
++        for i in range(1, len(turns))
++    )
++
++    return min(1.0, max(0.0, reusable / total_prompt))
+diff --git a/pkg/m03_gcd_detector.py b/pkg/m03_gcd_detector.py
+index fac7a5c..ae0a0e1 100644
+--- a/pkg/m03_gcd_detector.py
++++ b/pkg/m03_gcd_detector.py
+@@ -1,4 +1,39 @@
+ import math
++
++KNOWN_PAGE_SIZES = (1088, 1024, 512, 256, 128, 64, 32, 16)
++MAX_PAGE_SIZE = 4096
++MIN_VALID_SAMPLES = 4
++REQUIRED_FRACTION = 0.75
++
++
++def _divides_all(candidate, samples):
++    return all(sample % candidate == 0 for sample in samples)
++
++
+ def detect_page_size(samples, floor=32):
+-    vals = [s for s in samples if s >= floor]
+-    return math.gcd(*vals) if vals else None
++    valid = [sample for sample in samples if sample >= floor]
++    if len(valid) < MIN_VALID_SAMPLES:
++        return None
++
++    candidates = set(KNOWN_PAGE_SIZES)
++
++    for index, left in enumerate(valid):
++        for right in valid[index + 1:]:
++            if left == right:
++                continue
++
++            candidate = math.gcd(left, right)
++            if floor <= candidate <= MAX_PAGE_SIZE:
++                candidates.add(candidate)
++
++    required_count = math.ceil(len(valid) * REQUIRED_FRACTION)
++    tail = valid[-MIN_VALID_SAMPLES:]
++
++    for candidate in sorted(candidates, reverse=True):
++        divisible_count = sum(
++            sample % candidate == 0 for sample in valid
++        )
++        if divisible_count >= required_count and _divides_all(candidate, tail):
++            return candidate
++
++    return None
+diff --git a/pkg/m04_optchat_due.py b/pkg/m04_optchat_due.py
+index c29741f..2cedbd9 100644
+--- a/pkg/m04_optchat_due.py
++++ b/pkg/m04_optchat_due.py
+@@ -1,2 +1,3 @@
+ def pair_due(total_t, level, start_idx):
+-    return (total_t - start_idx) / (2 ** level)
++    last = start_idx + 2 * (2 ** level) - 1
++    return (total_t - last) / (2 ** level)
+diff --git a/pkg/m05_optchat_prune.py b/pkg/m05_optchat_prune.py
+index 2ce1d14..21cf4a0 100644
+--- a/pkg/m05_optchat_prune.py
++++ b/pkg/m05_optchat_prune.py
+@@ -1,2 +1,6 @@
+ def prune_covered(entries, covered_until):
+-    return list(entries)
++    return [
++        entry
++        for entry in entries
++        if entry['span_last'] >= covered_until
++    ]
+diff --git a/pkg/m06_allowlist_paths.py b/pkg/m06_allowlist_paths.py
+index 7a4900e..ba6f2f0 100644
+--- a/pkg/m06_allowlist_paths.py
++++ b/pkg/m06_allowlist_paths.py
+@@ -1,3 +1,48 @@
++import posixpath
++import re
++
++
++_DRIVE_PATH = re.compile(r"^[A-Za-z]:")
++
++
++def _normalize(path):
++    if not isinstance(path, str):
++        return None
++
++    normalized = path.replace("\\", "/").strip()
++    if not normalized:
++        return None
++
++    if normalized.startswith("/") or _DRIVE_PATH.match(normalized):
++        return None
++
++    normalized = posixpath.normpath(normalized)
++    if normalized in ("", ".") or normalized.startswith("/"):
++        return None
++
++    if any(component == ".." for component in normalized.split("/")):
++        return None
++
++    return normalized
++
++
+ def is_write_allowed(path, allowlist):
+-    if not allowlist: return True
+-    return any(path == a or path.startswith(a + '/') for a in allowlist)
++    normalized_path = _normalize(path)
++    if normalized_path is None or not allowlist:
++        return False
++
++    for allowed in allowlist:
++        normalized_allowed = _normalize(allowed)
++        if normalized_allowed is None:
++            continue
++
++        if normalized_allowed == "*":
++            return True
++
++        if normalized_path == normalized_allowed:
++            return True
++
++        if normalized_path.startswith(normalized_allowed + "/"):
++            return True
++
++    return False
+diff --git a/pkg/m07_disjoint_swarm.py b/pkg/m07_disjoint_swarm.py
+index ef57436..4aa13dc 100644
+--- a/pkg/m07_disjoint_swarm.py
++++ b/pkg/m07_disjoint_swarm.py
+@@ -1,7 +1,53 @@
++import posixpath
++import re
++
++
++_DRIVE_PATH = re.compile(r"^[A-Za-z]:")
++
++
++def _normalize(path):
++    if not isinstance(path, str):
++        return None
++
++    normalized = path.replace("\\", "/").strip()
++    if not normalized:
++        return None
++
++    if normalized.startswith("/") or _DRIVE_PATH.match(normalized):
++        return None
++
++    normalized = posixpath.normpath(normalized)
++    if normalized in ("", ".") or normalized.startswith("/"):
++        return None
++
++    if any(component == ".." for component in normalized.split("/")):
++        return None
++
++    return normalized
++
++
++def _overlaps(left, right):
++    return (
++        left == right
++        or left.startswith(right + "/")
++        or right.startswith(left + "/")
++    )
++
++
+ def validate_disjoint_paths(worker_paths):
+-    seen = set()
+-    for plist in worker_paths:
+-        for p in plist:
+-            if p in seen: return False
+-            seen.add(p)
++    claimed = []
++
++    for paths in worker_paths:
++        if not paths:
++            return False
++
++        normalized_paths = [_normalize(path) for path in paths]
++        if any(path is None for path in normalized_paths):
++            return False
++
++        for path in normalized_paths:
++            if any(_overlaps(path, existing) for existing in claimed):
++                return False
++            claimed.append(path)
++
+     return True
+diff --git a/pkg/m08_window_freeze.py b/pkg/m08_window_freeze.py
+index e885713..c8be5af 100644
+--- a/pkg/m08_window_freeze.py
++++ b/pkg/m08_window_freeze.py
+@@ -1,15 +1,35 @@
+-import hashlib, json
++import hashlib
++import json
++
++
+ class WindowRegistry:
+     def __init__(self):
+         self.epoch = 1
+         self.live = {}
++        self._pending = {}
+         self.notices = []
++
+     def prefix_hash(self):
+-        return hashlib.sha256(json.dumps(self.live, sort_keys=True).encode()).hexdigest()
++        return hashlib.sha256(
++            json.dumps(self.live, sort_keys=True).encode()
++        ).hexdigest()
++
+     def add_mid_window(self, name, desc):
+-        self.live[name] = desc
++        self._pending[name] = desc
++        self.notices.append(
++            {
++                "epoch": self.epoch,
++                "name": name,
++                "desc": desc,
++            }
++        )
++
+     def drain_notices(self):
+-        out, self.notices = list(self.notices), []
++        out = list(self.notices)
++        self.notices.clear()
+         return out
++
+     def advance_epoch(self):
++        self.live.update(self._pending)
++        self._pending.clear()
+         self.epoch += 1

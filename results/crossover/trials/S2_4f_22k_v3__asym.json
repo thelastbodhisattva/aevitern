@@ -1,0 +1,19 @@
+{
+  "stratum": "S2_4f_22k",
+  "k_files": 4,
+  "task_id": "S2_4f_22k_v3",
+  "arm": "asymmetric_90_10",
+  "passed": true,
+  "repairs_used": 0,
+  "p0_tokens": 23276,
+  "warm_kv_hit_pct": 98.85962385722362,
+  "cold_prefill_calls": 1,
+  "cost_usd": 0.008664765999999999,
+  "coordinator_tokens": 1332,
+  "worker_tokens": 120546,
+  "total_net_ms": 28731,
+  "t_llm_ms": 27278,
+  "t_exec_ms": 1453,
+  "anti_leak_verified": true,
+  "patch_path": "results/crossover/patches/asym__S2_4f_22k_v3.patch"
+}

@@ -1,0 +1,60 @@
+diff --git a/notices.py b/notices.py
+index 9b61fbe..c6c9733 100644
+--- a/notices.py
++++ b/notices.py
+@@ -1,2 +1,9 @@
+ def format_notice(epoch, action, name):
+     return f'[window-notice ep={epoch}] {action}: {name}'
++
++
++def drain_notices(notices):
++    """Return pending notices in order and clear the queue."""
++    out = list(notices)
++    notices.clear()
++    return out
+diff --git a/registry.py b/registry.py
+index 81f43b7..814562c 100644
+--- a/registry.py
++++ b/registry.py
+@@ -1,17 +1,37 @@
+-import hashlib, json
++import hashlib
++import json
++
+ from notices import format_notice
++
++
+ class Registry:
+     def __init__(self):
+         self.epoch = 1
+         self.tools = {}
+         self.notices = []
++        self._pending_updates = {}
++        self._frozen_tools = dict(self.tools)
++        self._frozen_hash = self._compute_frozen_hash()
++
++    def _compute_frozen_hash(self):
++        payload = json.dumps(self._frozen_tools, sort_keys=True).encode()
++        return hashlib.sha256(payload).hexdigest()
++
+     def frozen_prefix_hash(self):
+-        # BUG: hashes live mutable tools instead of frozen snapshot!
+-        return hashlib.sha256(json.dumps(self.tools, sort_keys=True).encode()).hexdigest()
++        return self._frozen_hash
++
+     def add_tool_mid_window(self, name, desc):
+-        self.tools[name] = desc
++        self._pending_updates[name] = desc
++        self.notices.append(format_notice(self.epoch, "add_tool_mid_window", name))
++
+     def drain_notices(self):
+         out, self.notices = list(self.notices), []
+         return out
++
+     def advance_epoch(self):
++        if self._pending_updates:
++            self.tools.update(self._pending_updates)
++            self._frozen_tools.update(self._pending_updates)
++            self._pending_updates.clear()
++            self._frozen_hash = self._compute_frozen_hash()
+         self.epoch += 1

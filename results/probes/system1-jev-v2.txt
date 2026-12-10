@@ -1,0 +1,2 @@
+{"detail":[{"type":"dict_type","loc":["body","questions"],"msg":"Input should be a valid dictionary","input":"[{\"name\":\"is_bug\",\"type\":\"boolean\",\"question\":\"Is item 1 a crash-recovery bug?\"}]"}]}
+HTTP=422

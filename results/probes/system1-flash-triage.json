@@ -1,0 +1,9 @@
+{
+  "raw": "[{\"index\":7,\"label\":\"duplicate tool effect on SIGKILL recovery\"},{\"index\":19,\"label\":\"duplicate tool effect on SIGKILL recovery\"}]",
+  "usage": {
+    "prompt_tokens": 477,
+    "cached_tokens": 0,
+    "output_tokens": 148
+  },
+  "wall_ms": 2275
+}

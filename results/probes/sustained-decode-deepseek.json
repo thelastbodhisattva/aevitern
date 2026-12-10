@@ -1,0 +1,18 @@
+{
+  "probe": "sustained-decode",
+  "model": "deepseek-v4.1-flash",
+  "usage": {
+    "prompt_tokens": 87,
+    "cached_tokens": 0,
+    "output_tokens": 3072
+  },
+  "throughput": {
+    "ttft_ms": 28691.693165,
+    "sustained_decode_tps": null,
+    "end_to_end_wall_tps": 0.8306435387825196,
+    "visible_tokens": 24,
+    "total_wall_s": 28.893260321
+  },
+  "wall_ms": 28893,
+  "finish_reason": "length"
+}

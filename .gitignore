@@ -1,0 +1,19 @@
+# Rust build artifacts
+/target/
+
+# Local runtime state & logs
+/.evitern/
+/.bg-logs/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.tmp
+
+# Primary-source research clones, raw PDFs, and prompt inputs (do not commit to public repo)
+/sources/
+
+# OS / editor / Python bytecode noise
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc

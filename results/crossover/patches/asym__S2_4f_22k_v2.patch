@@ -1,0 +1,101 @@
+diff --git a/pkg/m01_ledger_recovery.py b/pkg/m01_ledger_recovery.py
+index 2f21603..cb8bc6d 100644
+--- a/pkg/m01_ledger_recovery.py
++++ b/pkg/m01_ledger_recovery.py
+@@ -1,6 +1,9 @@
+ def begin(effects, cid, tool, stored):
+     if cid in effects:
+-        return effects[cid]
++        rec = effects[cid]
++        if rec['state'] == 'uncertain':
++            raise RuntimeError(f'effect {cid} is uncertain; replay rejected')
++        return rec
+     rec = {'id': cid, 'tool': tool, 'stored': stored, 'state': 'running'}
+     effects[cid] = rec
+     return rec
+@@ -8,6 +11,11 @@ def begin(effects, cid, tool, stored):
+ def recover(effects, policy_fn):
+     replayable, uncertain = [], []
+     for rec in effects.values():
+-        if rec['state'] == 'running':
++        if rec['state'] != 'running':
++            continue
++        if rec['stored'] == 'safe' and policy_fn(rec['tool']) == 'safe':
+             replayable.append(rec['id'])
++        else:
++            rec['state'] = 'uncertain'
++            uncertain.append(rec['id'])
+     return replayable, uncertain
+diff --git a/pkg/m02_kv_ceiling.py b/pkg/m02_kv_ceiling.py
+index 0ac995d..19af8ea 100644
+--- a/pkg/m02_kv_ceiling.py
++++ b/pkg/m02_kv_ceiling.py
+@@ -1,5 +1,18 @@
+ def discrete_ceiling(turns):
+-    if not turns: return 0.0
+-    tot = sum(t['prompt'] for t in turns)
+-    num = sum(turns[i-1]['prompt'] for i in range(1, len(turns)))
+-    return num / tot if tot else 0.0
++    """Return the cached-token ceiling ratio for a turn list."""
++    if not turns:
++        return 0.0
++    total = sum(t['prompt'] for t in turns)
++    if not total:
++        return 0.0
++    cached = turns[0]['cached']
++    for i in range(1, len(turns)):
++        prev = turns[i - 1]
++        carried = prev['prompt'] + prev['output']
++        cached += min(carried, turns[i]['prompt'])
++    ratio = cached / total
++    if ratio < 0.0:
++        return 0.0
++    if ratio > 1.0:
++        return 1.0
++    return ratio
+diff --git a/pkg/m03_gcd_detector.py b/pkg/m03_gcd_detector.py
+index 33d0807..5056d21 100644
+--- a/pkg/m03_gcd_detector.py
++++ b/pkg/m03_gcd_detector.py
+@@ -1,4 +1,29 @@
+ import math
++from itertools import combinations
++
++KNOWN_PAGES = [1088, 1024, 512, 256, 128, 64, 32, 16]
++
++
+ def detect_page_size(samples, floor=16):
+-    vals = [s for s in samples if s >= floor]
+-    return math.gcd(*vals) if vals else None
++    valid = [s for s in samples if s >= floor]
++    if len(valid) < 4:
++        return None
++
++    candidates = set(KNOWN_PAGES)
++    for a, b in combinations(valid, 2):
++        if a == b:
++            continue
++        g = math.gcd(a, b)
++        if floor <= g <= 4096:
++            candidates.add(g)
++
++    last4 = valid[-4:]
++    need = 0.75 * len(valid)
++
++    for c in sorted(candidates, reverse=True):
++        if not all(s % c == 0 for s in last4):
++            continue
++        hits = sum(1 for s in valid if s % c == 0)
++        if hits >= need:
++            return c
++    return None
+diff --git a/pkg/m04_optchat_due.py b/pkg/m04_optchat_due.py
+index c29741f..d8ce38e 100644
+--- a/pkg/m04_optchat_due.py
++++ b/pkg/m04_optchat_due.py
+@@ -1,2 +1,4 @@
+ def pair_due(total_t, level, start_idx):
+-    return (total_t - start_idx) / (2 ** level)
++    span = 2 ** level
++    last = start_idx + 2 * span - 1
++    return (total_t - last) / span

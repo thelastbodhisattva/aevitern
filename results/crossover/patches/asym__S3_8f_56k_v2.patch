@@ -1,0 +1,268 @@
+diff --git a/pkg/m01_ledger_recovery.py b/pkg/m01_ledger_recovery.py
+index 2f21603..478efa8 100644
+--- a/pkg/m01_ledger_recovery.py
++++ b/pkg/m01_ledger_recovery.py
+@@ -1,13 +1,23 @@
+ def begin(effects, cid, tool, stored):
+     if cid in effects:
+-        return effects[cid]
++        rec = effects[cid]
++        if rec.get('state') == 'uncertain':
++            raise RuntimeError(f'cannot replay uncertain effect: {cid}')
++        return rec
+     rec = {'id': cid, 'tool': tool, 'stored': stored, 'state': 'running'}
+     effects[cid] = rec
+     return rec
+ 
++
+ def recover(effects, policy_fn):
+     replayable, uncertain = [], []
+     for rec in effects.values():
+-        if rec['state'] == 'running':
++        if rec.get('state') != 'running':
++            continue
++        if rec['stored'] == 'safe' and policy_fn(rec['tool']) == 'safe':
++            rec['state'] = 'replayable'
+             replayable.append(rec['id'])
++        else:
++            rec['state'] = 'uncertain'
++            uncertain.append(rec['id'])
+     return replayable, uncertain
+diff --git a/pkg/m02_kv_ceiling.py b/pkg/m02_kv_ceiling.py
+index 0ac995d..98f3a53 100644
+--- a/pkg/m02_kv_ceiling.py
++++ b/pkg/m02_kv_ceiling.py
+@@ -1,5 +1,13 @@
+ def discrete_ceiling(turns):
+-    if not turns: return 0.0
++    if not turns:
++        return 0.0
+     tot = sum(t['prompt'] for t in turns)
+-    num = sum(turns[i-1]['prompt'] for i in range(1, len(turns)))
+-    return num / tot if tot else 0.0
++    if not tot:
++        return 0.0
++    num = turns[0]['cached']
++    for i in range(1, len(turns)):
++        prev = turns[i - 1]
++        edge = min(prev['prompt'] + prev['output'], turns[i]['prompt'])
++        num += edge
++    val = num / tot
++    return max(0.0, min(1.0, val))
+diff --git a/pkg/m03_gcd_detector.py b/pkg/m03_gcd_detector.py
+index 33d0807..6731d97 100644
+--- a/pkg/m03_gcd_detector.py
++++ b/pkg/m03_gcd_detector.py
+@@ -1,4 +1,33 @@
+ import math
++
++KNOWN_PAGES = (1088, 1024, 512, 256, 128, 64, 32, 16)
++
++
+ def detect_page_size(samples, floor=16):
+-    vals = [s for s in samples if s >= floor]
+-    return math.gcd(*vals) if vals else None
++    valid = [s for s in samples if s >= floor]
++    if len(valid) < 4:
++        return None
++
++    candidates = set(KNOWN_PAGES)
++    n = len(valid)
++    for i in range(n):
++        for j in range(i + 1, n):
++            a, b = valid[i], valid[j]
++            if a == b:
++                continue
++            g = math.gcd(a, b)
++            if floor <= g <= 4096:
++                candidates.add(g)
++
++    tail = valid[-4:]
++    need = 0.75 * len(valid)
++
++    for cand in sorted(candidates, reverse=True):
++        if cand <= 0:
++            continue
++        covered = sum(1 for v in valid if v % cand == 0)
++        if covered < need:
++            continue
++        if all(t % cand == 0 for t in tail):
++            return cand
++    return None
+diff --git a/pkg/m04_optchat_due.py b/pkg/m04_optchat_due.py
+index c29741f..666d88b 100644
+--- a/pkg/m04_optchat_due.py
++++ b/pkg/m04_optchat_due.py
+@@ -1,2 +1,4 @@
+ def pair_due(total_t, level, start_idx):
+-    return (total_t - start_idx) / (2 ** level)
++    width = 2 ** level
++    last = start_idx + 2 * width - 1
++    return (total_t - last) / width
+diff --git a/pkg/m05_optchat_prune.py b/pkg/m05_optchat_prune.py
+index 2ce1d14..4ced201 100644
+--- a/pkg/m05_optchat_prune.py
++++ b/pkg/m05_optchat_prune.py
+@@ -1,2 +1,2 @@
+ def prune_covered(entries, covered_until):
+-    return list(entries)
++    return [e for e in entries if e['span_last'] >= covered_until]
+diff --git a/pkg/m06_allowlist_paths.py b/pkg/m06_allowlist_paths.py
+index 7a4900e..7453e6d 100644
+--- a/pkg/m06_allowlist_paths.py
++++ b/pkg/m06_allowlist_paths.py
+@@ -1,3 +1,48 @@
++
++def _normalize(path):
++    """Return a safe relative path. Return None for invalid paths."""
++    if not isinstance(path, str):
++        return None
++    text = path.replace('\\', '/')
++    if not text:
++        return None
++    if text.startswith('/'):
++        return None
++    if len(text) >= 2 and text[1] == ':' and text[0].isalpha():
++        return None
++
++    parts = []
++    for part in text.split('/'):
++        if part == '' or part == '.':
++            continue
++        if part == '..':
++            return None
++        parts.append(part)
++
++    if not parts:
++        return None
++    return '/'.join(parts)
++
++
+ def is_write_allowed(path, allowlist):
+-    if not allowlist: return True
+-    return any(path == a or path.startswith(a + '/') for a in allowlist)
++    """Return True only when the path is safe and allowed."""
++    norm_path = _normalize(path)
++    if norm_path is None:
++        return False
++    if not allowlist:
++        return False
++
++    for entry in allowlist:
++        if entry == '*':
++            return True
++
++        norm_entry = _normalize(entry)
++        if norm_entry is None:
++            continue
++
++        if norm_path == norm_entry:
++            return True
++        if norm_path.startswith(norm_entry + '/'):
++            return True
++
++    return False
+diff --git a/pkg/m07_disjoint_swarm.py b/pkg/m07_disjoint_swarm.py
+index ef57436..27d749b 100644
+--- a/pkg/m07_disjoint_swarm.py
++++ b/pkg/m07_disjoint_swarm.py
+@@ -1,7 +1,50 @@
++import posixpath
++
++
++def _normalize_path(path):
++    if not isinstance(path, str) or not path.strip():
++        return None
++
++    path = path.replace("\\", "/")
++    if path.startswith("/"):
++        return None
++
++    parts = path.split("/")
++    if any(part == ".." for part in parts):
++        return None
++
++    normalized = posixpath.normpath(path)
++    if normalized in ("", ".", "..") or normalized.startswith("../"):
++        return None
++
++    return normalized
++
++
+ def validate_disjoint_paths(worker_paths):
+-    seen = set()
+-    for plist in worker_paths:
+-        for p in plist:
+-            if p in seen: return False
+-            seen.add(p)
++    normalized_workers = []
++
++    for paths in worker_paths:
++        if not paths:
++            return False
++
++        normalized = set()
++        for path in paths:
++            normalized_path = _normalize_path(path)
++            if normalized_path is None:
++                return False
++            normalized.add(normalized_path)
++
++        normalized_workers.append(normalized)
++
++    for index, current in enumerate(normalized_workers):
++        for other in normalized_workers[index + 1:]:
++            for path in current:
++                for other_path in other:
++                    if (
++                        path == other_path
++                        or path.startswith(other_path + "/")
++                        or other_path.startswith(path + "/")
++                    ):
++                        return False
++
+     return True
+diff --git a/pkg/m08_window_freeze.py b/pkg/m08_window_freeze.py
+index e885713..b9fcf49 100644
+--- a/pkg/m08_window_freeze.py
++++ b/pkg/m08_window_freeze.py
+@@ -1,15 +1,36 @@
+-import hashlib, json
++import hashlib
++import json
++
++
+ class WindowRegistry:
+     def __init__(self):
+         self.epoch = 1
+         self.live = {}
++        self.pending = {}
+         self.notices = []
++
+     def prefix_hash(self):
+-        return hashlib.sha256(json.dumps(self.live, sort_keys=True).encode()).hexdigest()
++        payload = {
++            'epoch': self.epoch,
++            'live': self.live,
++        }
++        return hashlib.sha256(
++            json.dumps(payload, sort_keys=True).encode()
++        ).hexdigest()
++
+     def add_mid_window(self, name, desc):
+-        self.live[name] = desc
++        self.pending[name] = desc
++        self.notices.append({
++            'epoch': self.epoch,
++            'name': name,
++            'description': desc,
++        })
++
+     def drain_notices(self):
+         out, self.notices = list(self.notices), []
+         return out
++
+     def advance_epoch(self):
++        self.live.update(self.pending)
++        self.pending.clear()
+         self.epoch += 1

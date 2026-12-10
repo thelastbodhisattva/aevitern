@@ -1,0 +1,59 @@
+# Changelog
+
+All notable changes to `aevitern` (`evitern`) are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-10
+
+### Added
+- **Architecture & Research Artifacts:**
+  - `docs/ADR-001-reconciliation.md` resolving four architectural tensions across 26 primary sources (epoch-frozen memory vs. KV caching, unified SQLite WAL + BLAKE3 CAS vs. split stores, deferred BM25 MCP Tool Search vs. inline holding cost, and wire reasoning pass-through vs. display-only thinking steps).
+  - `docs/asymmetric-role-routing.md` documenting the 90/10 frontier-coordinator / flash-worker delegation model and anti-inversion guardrails.
+  - `docs/aevitern-architecture-and-kv-crossover-paper.md` presenting the full system architecture, formal verification results, live wire-protocol KV-cache probes, and zero-Docker Solo vs. 90/10 asymmetric crossover benchmark.
+- **Core Crate (`crates/evitern-core`):**
+  - Single-commit SQLite WAL `DurableStepLedger` (`synchronous = FULL`, `busy_timeout = 5000`) unifying tool-effect replay policies (`safe`, `unsafe`, `uncertain`), BLAKE3 content-addressed file snapshots, fail-closed `write_paths` allowlists, `ConflictPolicy::Refuse` branch commits, lossless transcripts, provenance-tracked memory snapshots, and an append-only `<= 500`-token `working_ledger`.
+  - Prefix-frozen KV-cache engine (`PromptEnvelope`, immutable `StickyKeyPool`, corrected discrete ceiling `compute_kv_metrics`, and online supermajority `GcdDetector`).
+  - `OptChatEngine` sawtooth compaction with Taelin `due = (T - last) / 2^l` scheduling, atomic view swap, and lossless `zoom`.
+  - Deferred `McpRegistry` with window-frozen catalog, BM25 `tool_search`, and trailing mid-window notices.
+  - Four-tier `WorkspaceOrchestrator` defaulting to `solo`, enforcing depth-1 delegation cap, single-flight prefix warmup (`cold_prefill_calls == 1`), propagation stagger (`1200 + 200*i` ms), and disjoint write-path validation.
+  - Two-plane reasoning and display subsystem (`ProviderProtocolGuard`, `(provider, model)`-scoped `ReasoningBlock` pass-through, and ANSI-sanitized `pi-thinking-steps` rendering).
+  - Built-in 238-word (`~366`-token) ~80% ASD-STE100 runtime prompt (`BUILTIN_SYSTEM_PROMPT`), always-on internal machine-to-machine STE handoff rule (`INTERNAL_STE80_HANDOFF_RULE` for subagent workers, Stage-B reviewer, and `working_ledger` schema guidance), and KV-cache-safe `OutputStyle` / `OutputStyleEpochState`.
+  - Regex + Shannon-entropy `SecretScrubber` preserving 64-char hex hashes.
+- **Runtime Crate (`crates/evitern-runtime`):**
+  - QuickJS `CodemodeEngine` with single immutable `codemode` schema, no-throw `{ ok, data | error }` host envelopes, compact TypeScript tool signatures, and semaphore-bounded System-1 `models.classify` / `models.extract` triage client.
+  - HTTP/2 keep-alive `LlmTransport` supporting OpenAI-compatible and Anthropic Messages endpoints, byte-buffered SSE parsing, strict visible-token throughput separation (`TTFT`, `Sustained Decode TPS >= 1000 visible tokens`, `End-to-End Wall TPS`), and per-role protocol guards.
+  - Two-stage execution-backed verifier (`run_stage_a_gate`, `assemble_stage_b_context`, `build_stage_b_request`, `run_two_stage_verifier`) with fail-closed verdict parsing.
+  - Unix process-group (`setpgid`/`killpg`) `DeadlineWatch` process isolation and atomic checkpoint writes.
+  - Zero-Docker anti-leak evaluation utilities (`git archive` + fresh `git init`, interval-union `T_net = T_llm + T_exec`, ratio-of-totals `eta_cost`, paired bootstrap CI, exact sign-flip permutation, and Wilcoxon signed-rank tests).
+- **CLI & TUI Crate (`crates/evitern-cli`):**
+  - Single binary `evitern` with `init` (provider-agnostic setup wizard), `roles`, `tui`, `codemode`, `verify`, `probe`, and `chaos` subcommands.
+  - Minimalist Ratatui HUD with `/roles`, `/ste [on|off]`, `/dream`, `/memory`, `/compact`, `/think`, `/quit`, and an opt-in `[STE]` status badge.
+  - `--output-style default|ste80`, `--forbids-sampling-params`, and `--header KEY=VAL` CLI flags.
+- **Formal Verification, Chaos, and Benchmark Suites:**
+  - Six TLA+ specifications (`DurableStepLedger`, `OptChatSawtoothCache`, `SnapshotDreamSwap`, `StickyPoolGcd`, `WorkspaceOrchestration`, `TwoStageVerifierAndRoles`) verified by TLC across 12 baseline and expanded runs (`219,068` generated / `68,584` distinct states, `0` violations).
+  - Real OS chaos harnesses (`500` `SIGKILL` iterations, grandchild process-tree deadline teardown, and window-freeze prefix replay).
+  - Live protocol probes and zero-Docker anti-leak paired crossover benchmark (`scripts/run_crossover_benchmark.py`, `scripts/run_s4_2repair_test.py`, `scripts/plot_and_record_crossover.py`).
+
+### Fixed
+- **Audit Hardening (`docs/phase2-code-audit.md`):**
+  - Enforced fail-closed empty `write_paths` allowlists with trailing-slash path normalization (`H-1`).
+  - Wired OptChat covered-view pruning on atomic compaction swap (`H-2`).
+  - Wired `prior_reasoning` round-trip and Anthropic Messages transport formatting (`H-3`).
+  - Restricted `GcdDetector` pairwise GCD candidates to distinct pairs (`a != b`) to prevent false self-GCD locking (`H-4`).
+  - Added ancestor/descendant prefix overlap and traversal rejection to Tier-4 disjoint write-path validation (`H-5`).
+  - Made `begin_tool_effect` return `Err(UncertainEffectNoReplay)` when attempting to replay an `Uncertain` tool effect (`H-6`).
+  - Subtracted hidden `reasoning_tokens` from visible token throughput calculations and switched SSE parsing to byte buffering (`H-7`).
+  - Replaced `Arc<Mutex<Vec<String>>>` console capture in `codemode` with a lock-free `std::sync::mpsc` channel to guarantee `DOUBLE_LOCK == 0`.
+  - Removed unused `indexmap` dependency from workspace manifest.
+- **Live Protocol Compatibility:**
+  - Omitted sampling parameters (`temperature`/`top_p`) when `forbids_sampling_params` is set (required by `subq-savant-1.4` and `minimax-m4`).
+  - Added custom request header injection (`--header`) for session-scoped gateways (`x-opencode-session`).
+
+### Security
+- Zero hardcoded default models, providers, or credentials anywhere in the binary.
+- Fail-closed `write_paths` confinement rejecting absolute paths, parent-directory traversal (`..`), and empty allowlists.
+- Automatic secret redaction across file reads, command outputs, and memory entries via `SecretScrubber`.

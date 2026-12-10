@@ -1,0 +1,43 @@
+{
+  "probe": "seeded-kv",
+  "model": "minimax-m4",
+  "turns": [
+    {
+      "prompt_tokens": 104218,
+      "cached_tokens": 184,
+      "output_tokens": 19
+    },
+    {
+      "prompt_tokens": 104248,
+      "cached_tokens": 104216,
+      "output_tokens": 9
+    },
+    {
+      "prompt_tokens": 104278,
+      "cached_tokens": 104248,
+      "output_tokens": 9
+    },
+    {
+      "prompt_tokens": 104308,
+      "cached_tokens": 104276,
+      "output_tokens": 10
+    },
+    {
+      "prompt_tokens": 104338,
+      "cached_tokens": 104308,
+      "output_tokens": 4
+    },
+    {
+      "prompt_tokens": 104368,
+      "cached_tokens": 104340,
+      "output_tokens": 9
+    }
+  ],
+  "raw_warm_kv_hit_pct": 83.35043259534835,
+  "discrete_ceiling_pct": 83.35890232326236,
+  "kv_efficiency_pct": 99.98983944404503,
+  "closed_form_ceiling_pct": 99.97123902289374,
+  "gcd_state": "Unlocked",
+  "gcd_page_size": null,
+  "prompt_cache_key": "evk_61cf8201bf4a3e722b4e107ac83eeddc"
+}

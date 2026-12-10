@@ -1,0 +1,19 @@
+{
+  "stratum": "S1_2f_8k",
+  "k_files": 2,
+  "task_id": "S1_2f_8k_v2",
+  "arm": "asymmetric_90_10",
+  "passed": true,
+  "repairs_used": 0,
+  "p0_tokens": 7843,
+  "warm_kv_hit_pct": 97.6,
+  "cold_prefill_calls": 1,
+  "cost_usd": 0.004293098,
+  "coordinator_tokens": 1172,
+  "worker_tokens": 24694,
+  "total_net_ms": 16808,
+  "t_llm_ms": 15371,
+  "t_exec_ms": 1437,
+  "anti_leak_verified": true,
+  "patch_path": "results/crossover/patches/asym__S1_2f_8k_v2.patch"
+}

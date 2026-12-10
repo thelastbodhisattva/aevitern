@@ -1,0 +1,48 @@
+{
+  "probe": "seeded-kv",
+  "model": "subq-savant-1.4",
+  "turns": [
+    {
+      "prompt_tokens": 107557,
+      "cached_tokens": 0,
+      "output_tokens": 32
+    },
+    {
+      "prompt_tokens": 107578,
+      "cached_tokens": 107520,
+      "output_tokens": 32
+    },
+    {
+      "prompt_tokens": 107599,
+      "cached_tokens": 107520,
+      "output_tokens": 5
+    },
+    {
+      "prompt_tokens": 107623,
+      "cached_tokens": 107520,
+      "output_tokens": 32
+    },
+    {
+      "prompt_tokens": 107644,
+      "cached_tokens": 107520,
+      "output_tokens": 32
+    },
+    {
+      "prompt_tokens": 107665,
+      "cached_tokens": 107520,
+      "output_tokens": 14
+    }
+  ],
+  "raw_warm_kv_hit_pct": 99.90540949881901,
+  "discrete_ceiling_pct": 83.33875409267331,
+  "kv_efficiency_pct": 99.90893716664499,
+  "closed_form_ceiling_pct": 99.97992971684175,
+  "gcd_state": {
+    "Locked": {
+      "page_size": 1024,
+      "locked_epoch": 1
+    }
+  },
+  "gcd_page_size": 1024,
+  "prompt_cache_key": "evk_81753b79b91b08a4eec93deba5fecf5a"
+}

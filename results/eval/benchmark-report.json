@@ -1,0 +1,235 @@
+{
+  "docker_images_pulled": 0,
+  "verifier_injection_checks": [
+    {
+      "task_id": "t1_ledger_recovery",
+      "anti_leak_verified": true,
+      "injected_fail_approved": false,
+      "stage_b_called": false
+    },
+    {
+      "task_id": "t2_kv_ceiling_gcd",
+      "anti_leak_verified": true,
+      "injected_fail_approved": false,
+      "stage_b_called": false
+    },
+    {
+      "task_id": "t3_optchat_due",
+      "anti_leak_verified": true,
+      "injected_fail_approved": false,
+      "stage_b_called": false
+    },
+    {
+      "task_id": "t4_allowlist_disjoint",
+      "anti_leak_verified": true,
+      "injected_fail_approved": false,
+      "stage_b_called": false
+    },
+    {
+      "task_id": "t5_window_freeze_mcp",
+      "anti_leak_verified": true,
+      "injected_fail_approved": false,
+      "stage_b_called": false
+    },
+    {
+      "task_id": "t6_interval_union_eta",
+      "anti_leak_verified": true,
+      "injected_fail_approved": false,
+      "stage_b_called": false
+    }
+  ],
+  "verifier_false_approvals": 0,
+  "arms": {
+    "solo_minimax_m4": [
+      {
+        "task_id": "t1_ledger_recovery",
+        "passed": true,
+        "cost_usd": 0.0016752,
+        "coordinator_tokens": 1129,
+        "worker_tokens": 0,
+        "total_net_ms": 6772,
+        "t_llm_ms": 6636,
+        "t_exec_ms": 136,
+        "anti_leak_verified": true,
+        "patch_path": "results/eval/patches/solo_minimax_m4__t1_ledger_recovery.patch"
+      },
+      {
+        "task_id": "t2_kv_ceiling_gcd",
+        "passed": true,
+        "cost_usd": 0.0071922,
+        "coordinator_tokens": 2837,
+        "worker_tokens": 0,
+        "total_net_ms": 27749,
+        "t_llm_ms": 27588,
+        "t_exec_ms": 161,
+        "anti_leak_verified": true,
+        "patch_path": "results/eval/patches/solo_minimax_m4__t2_kv_ceiling_gcd.patch"
+      },
+      {
+        "task_id": "t3_optchat_due",
+        "passed": true,
+        "cost_usd": 0.0007672,
+        "coordinator_tokens": 665,
+        "worker_tokens": 0,
+        "total_net_ms": 2797,
+        "t_llm_ms": 2665,
+        "t_exec_ms": 132,
+        "anti_leak_verified": true,
+        "patch_path": "results/eval/patches/solo_minimax_m4__t3_optchat_due.patch"
+      },
+      {
+        "task_id": "t4_allowlist_disjoint",
+        "passed": true,
+        "cost_usd": 0.0039645999999999995,
+        "coordinator_tokens": 1762,
+        "worker_tokens": 0,
+        "total_net_ms": 17982,
+        "t_llm_ms": 17826,
+        "t_exec_ms": 156,
+        "anti_leak_verified": true,
+        "patch_path": "results/eval/patches/solo_minimax_m4__t4_allowlist_disjoint.patch"
+      },
+      {
+        "task_id": "t5_window_freeze_mcp",
+        "passed": true,
+        "cost_usd": 0.0020339,
+        "coordinator_tokens": 1191,
+        "worker_tokens": 0,
+        "total_net_ms": 10020,
+        "t_llm_ms": 9776,
+        "t_exec_ms": 244,
+        "anti_leak_verified": true,
+        "patch_path": "results/eval/patches/solo_minimax_m4__t5_window_freeze_mcp.patch"
+      },
+      {
+        "task_id": "t6_interval_union_eta",
+        "passed": true,
+        "cost_usd": 0.0012487,
+        "coordinator_tokens": 941,
+        "worker_tokens": 0,
+        "total_net_ms": 4908,
+        "t_llm_ms": 4711,
+        "t_exec_ms": 197,
+        "anti_leak_verified": true,
+        "patch_path": "results/eval/patches/solo_minimax_m4__t6_interval_union_eta.patch"
+      }
+    ],
+    "asymmetric_90_10": [
+      {
+        "task_id": "t1_ledger_recovery",
+        "passed": true,
+        "cost_usd": 0.0038354360000000002,
+        "coordinator_tokens": 448,
+        "worker_tokens": 6366,
+        "total_net_ms": 36640,
+        "t_llm_ms": 36470,
+        "t_exec_ms": 170,
+        "anti_leak_verified": true,
+        "patch_path": "results/eval/patches/asymmetric_90_10__t1_ledger_recovery.patch"
+      },
+      {
+        "task_id": "t2_kv_ceiling_gcd",
+        "passed": false,
+        "cost_usd": 0.0034966,
+        "coordinator_tokens": 490,
+        "worker_tokens": 5829,
+        "total_net_ms": 36241,
+        "t_llm_ms": 36003,
+        "t_exec_ms": 238,
+        "anti_leak_verified": true,
+        "patch_path": "results/eval/patches/asymmetric_90_10__t2_kv_ceiling_gcd.patch"
+      },
+      {
+        "task_id": "t3_optchat_due",
+        "passed": true,
+        "cost_usd": 0.0007259500000000001,
+        "coordinator_tokens": 439,
+        "worker_tokens": 1145,
+        "total_net_ms": 4876,
+        "t_llm_ms": 4735,
+        "t_exec_ms": 141,
+        "anti_leak_verified": true,
+        "patch_path": "results/eval/patches/asymmetric_90_10__t3_optchat_due.patch"
+      },
+      {
+        "task_id": "t4_allowlist_disjoint",
+        "passed": true,
+        "cost_usd": 0.0031395999999999998,
+        "coordinator_tokens": 411,
+        "worker_tokens": 5269,
+        "total_net_ms": 23059,
+        "t_llm_ms": 22787,
+        "t_exec_ms": 272,
+        "anti_leak_verified": true,
+        "patch_path": "results/eval/patches/asymmetric_90_10__t4_allowlist_disjoint.patch"
+      },
+      {
+        "task_id": "t5_window_freeze_mcp",
+        "passed": true,
+        "cost_usd": 0.0035211999999999995,
+        "coordinator_tokens": 457,
+        "worker_tokens": 5611,
+        "total_net_ms": 25897,
+        "t_llm_ms": 25626,
+        "t_exec_ms": 271,
+        "anti_leak_verified": true,
+        "patch_path": "results/eval/patches/asymmetric_90_10__t5_window_freeze_mcp.patch"
+      },
+      {
+        "task_id": "t6_interval_union_eta",
+        "passed": true,
+        "cost_usd": 0.0013854500000000003,
+        "coordinator_tokens": 504,
+        "worker_tokens": 1704,
+        "total_net_ms": 7623,
+        "t_llm_ms": 7386,
+        "t_exec_ms": 237,
+        "anti_leak_verified": true,
+        "patch_path": "results/eval/patches/asymmetric_90_10__t6_interval_union_eta.patch"
+      }
+    ]
+  },
+  "summary": {
+    "solo_minimax_m4": {
+      "docker_images_pulled": 0,
+      "tasks": 6,
+      "accepted_work_W": 6,
+      "pass_rate_pct": 100.0,
+      "total_cost_usd": 0.0168818,
+      "eta_cost_W_per_usd": 355.41233754694406,
+      "cost_per_accepted_W_usd": 0.002813633333333333,
+      "coordinator_tokens": 8525,
+      "worker_tokens": 0,
+      "worker_token_share_pct": 0.0,
+      "total_t_net_ms": 70228,
+      "total_t_llm_ms": 69202,
+      "total_t_exec_ms": 1026,
+      "all_anti_leak_verified": true
+    },
+    "asymmetric_90_10": {
+      "docker_images_pulled": 0,
+      "tasks": 6,
+      "accepted_work_W": 5,
+      "pass_rate_pct": 83.33333333333334,
+      "total_cost_usd": 0.016104236,
+      "eta_cost_W_per_usd": 310.4773178932549,
+      "cost_per_accepted_W_usd": 0.0032208472000000003,
+      "coordinator_tokens": 2749,
+      "worker_tokens": 25924,
+      "worker_token_share_pct": 90.41258326648763,
+      "total_t_net_ms": 134336,
+      "total_t_llm_ms": 133007,
+      "total_t_exec_ms": 1329,
+      "all_anti_leak_verified": true
+    }
+  },
+  "non_inferiority_asym_vs_solo": {
+    "epsilon": 0.05,
+    "delta_quality": -0.16666666666666666,
+    "bootstrap_ci95_low": -0.5,
+    "bootstrap_ci95_high": 0.0,
+    "exact_sign_flip_p": 1.0,
+    "wilcoxon_p": 1.0,
+    "non_inferiority_passed": false
+  }
+}

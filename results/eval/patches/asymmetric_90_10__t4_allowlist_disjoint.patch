@@ -1,0 +1,78 @@
+diff --git a/paths.py b/paths.py
+index 20aba9d..c4ccf35 100644
+--- a/paths.py
++++ b/paths.py
+@@ -1,3 +1,35 @@
++def _normalize(p):
++    if not isinstance(p, str):
++        return None
++    if p.startswith('/'):
++        return None
++    p = p.rstrip('/')
++    if not p:
++        return None
++    if any(part == '..' for part in p.split('/')):
++        return None
++    return p
++
++
+ def is_allowed(path, allowlist):
+-    if not allowlist: return True
+-    return any(path == a or path.startswith(a + '/') for a in allowlist)
++    if not allowlist:
++        return False
++
++    if isinstance(allowlist, str):
++        allowlist = [allowlist]
++
++    normalized_path = _normalize(path)
++    if normalized_path is None:
++        return False
++
++    normalized_allowlist = []
++    for entry in allowlist:
++        normalized_entry = _normalize(entry)
++        if normalized_entry is None:
++            return False
++        normalized_allowlist.append(normalized_entry)
++
++    return any(
++        normalized_path == entry or normalized_path.startswith(entry + '/')
++        for entry in normalized_allowlist
++    )
+diff --git a/swarm.py b/swarm.py
+index d4e6ed5..d4a4541 100644
+--- a/swarm.py
++++ b/swarm.py
+@@ -1,7 +1,27 @@
++def _normalize_path(path):
++    if path is None:
++        return ""
++    p = str(path).strip()
++    if p != "/":
++        p = p.rstrip("/")
++    return p
++
++
++def _paths_overlap(a, b):
++    if a == b:
++        return True
++    if a == "/" or b == "/":
++        return True
++    return a.startswith(b + "/") or b.startswith(a + "/")
++
++
+ def are_disjoint(worker_paths):
+-    seen = set()
++    seen = []
+     for plist in worker_paths:
+-        for p in plist:
+-            if p in seen: return False
+-            seen.add(p)
++        for path in plist:
++            normalized = _normalize_path(path)
++            for other in seen:
++                if _paths_overlap(normalized, other):
++                    return False
++            seen.append(normalized)
+     return True

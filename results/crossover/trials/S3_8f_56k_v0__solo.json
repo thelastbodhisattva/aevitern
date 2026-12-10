@@ -1,0 +1,19 @@
+{
+  "stratum": "S3_8f_56k",
+  "k_files": 8,
+  "task_id": "S3_8f_56k_v0",
+  "arm": "solo_minimax_m4",
+  "passed": true,
+  "repairs_used": 0,
+  "p0_tokens": 55536,
+  "warm_kv_hit_pct": 99.0258744722504,
+  "cold_prefill_calls": 1,
+  "cost_usd": 0.061311500000000005,
+  "coordinator_tokens": 227497,
+  "worker_tokens": 0,
+  "total_net_ms": 33766,
+  "t_llm_ms": 33473,
+  "t_exec_ms": 293,
+  "anti_leak_verified": true,
+  "patch_path": "results/crossover/patches/solo__S3_8f_56k_v0.patch"
+}

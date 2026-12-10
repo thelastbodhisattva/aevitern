@@ -1,0 +1,54 @@
+diff --git a/ledger.py b/ledger.py
+index e49c8ae..6ca82e1 100644
+--- a/ledger.py
++++ b/ledger.py
+@@ -1,9 +1,21 @@
+ class Ledger:
+     def __init__(self):
+         self.effects = {}
++
+     def begin(self, cid, tool, policy):
+         if cid in self.effects:
+-            return self.effects[cid]
+-        rec = {'id': cid, 'tool': tool, 'stored': policy, 'state': 'running'}
++            rec = self.effects[cid]
++            if rec["state"] == "uncertain":
++                raise RuntimeError(
++                    f"Effect {cid!r} is uncertain and cannot be replayed"
++                )
++            return rec
++
++        rec = {
++            "id": cid,
++            "tool": tool,
++            "stored_policy": policy,
++            "state": "running",
++        }
+         self.effects[cid] = rec
+         return rec
+diff --git a/recovery.py b/recovery.py
+index 843ce02..6305e8b 100644
+--- a/recovery.py
++++ b/recovery.py
+@@ -1,7 +1,18 @@
+ def recover(ledger, current_policy_fn):
+     replayable, uncertain = [], []
++
+     for rec in ledger.effects.values():
+-        if rec['state'] == 'running':
+-            # BUG: ignores current_policy_fn and replays unsafe tools
+-            replayable.append(rec['id'])
++        if rec["state"] != "running":
++            continue
++
++        current_policy = current_policy_fn(rec["tool"])
++        if (
++            rec["stored_policy"] == "safe"
++            and current_policy == "safe"
++        ):
++            replayable.append(rec["id"])
++        else:
++            rec["state"] = "uncertain"
++            uncertain.append(rec["id"])
++
+     return replayable, uncertain

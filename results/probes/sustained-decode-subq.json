@@ -1,0 +1,18 @@
+{
+  "probe": "sustained-decode",
+  "model": "subq-savant-1.4",
+  "usage": {
+    "prompt_tokens": 87,
+    "cached_tokens": 0,
+    "output_tokens": 3072
+  },
+  "throughput": {
+    "ttft_ms": 37229.455357,
+    "sustained_decode_tps": null,
+    "end_to_end_wall_tps": 0.0,
+    "visible_tokens": 0,
+    "total_wall_s": 37.229455357
+  },
+  "wall_ms": 37229,
+  "finish_reason": "length"
+}

@@ -1,0 +1,41 @@
+diff --git a/registry.py b/registry.py
+index 81f43b7..caca876 100644
+--- a/registry.py
++++ b/registry.py
+@@ -1,17 +1,32 @@
+-import hashlib, json
++import hashlib
++import json
++
+ from notices import format_notice
++
++
+ class Registry:
+     def __init__(self):
+         self.epoch = 1
+         self.tools = {}
++        self._frozen_tools = {}
+         self.notices = []
++
+     def frozen_prefix_hash(self):
+-        # BUG: hashes live mutable tools instead of frozen snapshot!
+-        return hashlib.sha256(json.dumps(self.tools, sort_keys=True).encode()).hexdigest()
++        return hashlib.sha256(
++            json.dumps(self._frozen_tools, sort_keys=True).encode()
++        ).hexdigest()
++
+     def add_tool_mid_window(self, name, desc):
+         self.tools[name] = desc
++        self.notices.append(
++            format_notice(self.epoch, "add_tool", name)
++        )
++
+     def drain_notices(self):
+-        out, self.notices = list(self.notices), []
++        out = list(self.notices)
++        self.notices = []
+         return out
++
+     def advance_epoch(self):
+         self.epoch += 1
++        self._frozen_tools = dict(self.tools)

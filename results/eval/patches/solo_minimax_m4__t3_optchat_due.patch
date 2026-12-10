@@ -1,0 +1,19 @@
+diff --git a/pruner.py b/pruner.py
+index 842591a..841f62a 100644
+--- a/pruner.py
++++ b/pruner.py
+@@ -1,3 +1,2 @@
+ def prune_view(entries, covered_until):
+-    # BUG: does not prune covered entries
+-    return list(entries)
++    return [entry for entry in entries if entry["span_last"] >= covered_until]
+diff --git a/sawtooth.py b/sawtooth.py
+index 0e08f97..2cedbd9 100644
+--- a/sawtooth.py
++++ b/sawtooth.py
+@@ -1,3 +1,3 @@
+ def pair_due(total_t, level, start_idx):
+-    # BUG: uses start_idx (first) instead of pair last message
+-    return (total_t - start_idx) / (2 ** level)
++    last = start_idx + 2 * (2 ** level) - 1
++    return (total_t - last) / (2 ** level)
