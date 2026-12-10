@@ -1,85 +1,118 @@
-use thiserror::Error;
+use std::fmt;
 
-pub type Result<T> = std::result::Result<T, EviternError>;
-
-#[derive(Debug, Error)]
+#[derive(Debug)]
 pub enum EviternError {
-    #[error("configuration error: {0}")]
     Config(String),
-
-    #[error(
-        "missing required role binding '{role}'; configure via `evitern init`, `evitern.toml`, or CLI flags"
-    )]
-    MissingRoleBinding { role: String },
-
-    #[error("unknown provider '{0}' referenced by role binding")]
     UnknownProvider(String),
-
-    #[error("invalid state transition in {machine}: cannot move from {from} to {to}")]
+    Io(std::io::Error),
+    Sqlite(rusqlite::Error),
+    Json(serde_json::Error),
+    TomlDe(toml::de::Error),
+    TomlSer(toml::ser::Error),
     InvalidTransition {
-        machine: &'static str,
         from: String,
         to: String,
     },
-
-    #[error("storage error: {0}")]
-    Storage(#[from] rusqlite::Error),
-
-    #[error("serialization error: {0}")]
-    Json(#[from] serde_json::Error),
-
-    #[error("toml parse error: {0}")]
-    TomlDe(#[from] toml::de::Error),
-
-    #[error("toml encode error: {0}")]
-    TomlSer(#[from] toml::ser::Error),
-
-    #[error("io error: {0}")]
-    Io(#[from] std::io::Error),
-
-    #[error("regex error: {0}")]
-    Regex(#[from] regex::Error),
-
-    #[error("write path '{path}' denied by allowlist")]
-    WritePathDenied { path: String },
-
-    #[error(
-        "read-before-write guard failed for '{path}': file must be read or created before overwrite"
-    )]
-    ReadBeforeWriteViolation { path: String },
-
-    #[error(
-        "layerfs conflict refused on branch '{branch}': expected head {expected:?}, actual {actual:?}"
-    )]
-    BranchConflictRefused {
-        branch: String,
-        expected: Option<String>,
-        actual: Option<String>,
+    WritePathDenied {
+        path: String,
     },
-
-    #[error("delegation depth {depth} exceeds strict depth-1 cap")]
-    DepthCapExceeded { depth: u8 },
-
-    #[error(
-        "non-idempotent tool '{tool}' (call {call_id}) was interrupted and settled as Uncertain; automatic replay refused"
-    )]
-    UncertainEffectNoReplay { tool: String, call_id: String },
-
-    #[error("working ledger token budget exceeded ({tokens} > {cap})")]
-    WorkingLedgerCapExceeded { tokens: usize, cap: usize },
-
-    #[error("protocol guard violation: {0}")]
+    LayerFsConflict {
+        path: String,
+        detail: String,
+    },
+    UncertainEffectNoReplay {
+        call_id: String,
+        tool_name: String,
+    },
+    EffectAlreadyInFlight {
+        call_id: String,
+    },
+    CooldownActive {
+        remaining_s: u64,
+    },
+    BudgetExceeded {
+        kind: String,
+        limit: String,
+        observed: String,
+    },
     ProtocolGuard(String),
-
-    #[error("tool '{0}' is unavailable or was removed in current window")]
-    ToolUnavailable(String),
-
-    #[error("deadline exceeded: {0}")]
     DeadlineExceeded(String),
-
-    #[error("verifier rejected: {0}")]
     VerifierRejected(String),
-
-    #[error("runtime error: {0}")]
     Runtime(String),
 }
+
+impl EviternError {
+    pub fn transition(from: impl Into<String>, to: impl Into<String>) -> Self {
+        Self::InvalidTransition {
+            from: from.into(),
+            to: to.into(),
+        }
+    }
+    pub fn budget(kind: &str, limit: usize, observed: usize) -> Self {
+        Self::BudgetExceeded {
+            kind: kind.into(),
+            limit: limit.to_string(),
+            observed: observed.to_string(),
+        }
+    }
+}
+
+impl fmt::Display for EviternError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Config(s)
+            | Self::ProtocolGuard(s)
+            | Self::DeadlineExceeded(s)
+            | Self::VerifierRejected(s)
+            | Self::Runtime(s) => f.write_str(s),
+            Self::UnknownProvider(s) => write!(f, "unknown provider '{s}'"),
+            Self::Io(e) => write!(f, "io: {e}"),
+            Self::Sqlite(e) => write!(f, "sqlite: {e}"),
+            Self::Json(e) => write!(f, "json: {e}"),
+            Self::TomlDe(e) => write!(f, "toml: {e}"),
+            Self::TomlSer(e) => write!(f, "toml: {e}"),
+            Self::InvalidTransition { from, to } => write!(f, "transition {from}->{to}"),
+            Self::WritePathDenied { path } => write!(f, "write denied: {path}"),
+            Self::LayerFsConflict { path, detail } => write!(f, "conflict {path}: {detail}"),
+            Self::UncertainEffectNoReplay { call_id, tool_name } => {
+                write!(f, "uncertain {call_id} ({tool_name})")
+            }
+            Self::EffectAlreadyInFlight { call_id } => write!(f, "in flight: {call_id}"),
+            Self::CooldownActive { remaining_s } => write!(f, "cooldown {remaining_s}s"),
+            Self::BudgetExceeded {
+                kind,
+                limit,
+                observed,
+            } => write!(f, "{kind} {observed}>{limit}"),
+        }
+    }
+}
+
+impl std::error::Error for EviternError {}
+impl From<std::io::Error> for EviternError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+impl From<rusqlite::Error> for EviternError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Sqlite(e)
+    }
+}
+impl From<serde_json::Error> for EviternError {
+    fn from(e: serde_json::Error) -> Self {
+        Self::Json(e)
+    }
+}
+impl From<toml::de::Error> for EviternError {
+    fn from(e: toml::de::Error) -> Self {
+        Self::TomlDe(e)
+    }
+}
+impl From<toml::ser::Error> for EviternError {
+    fn from(e: toml::ser::Error) -> Self {
+        Self::TomlSer(e)
+    }
+}
+
+pub type Result<T> = std::result::Result<T, EviternError>;

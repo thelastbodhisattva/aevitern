@@ -1,6 +1,7 @@
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rquickjs::{Context, Function, Runtime};
 use serde::{Deserialize, Serialize};
@@ -8,32 +9,11 @@ use tokio::sync::Semaphore;
 
 use evitern_core::{
     EviternError, McpRegistry, ProviderConfig, Result, RoleBinding, SecretScrubber,
+    canonical_rel_path, is_path_allowed,
 };
 
 use crate::process::{DeadlineWatch, run_isolated_command};
 use crate::transport::{ChatMessage, LlmRequest, LlmTransport};
-
-/// Immutable QuickJS `codemode` schema exposed to models (single fixed tool definition).
-pub fn immutable_codemode_tool_schema() -> serde_json::Value {
-    serde_json::json!({
-        "type": "function",
-        "function": {
-            "name": "codemode",
-            "description": "Execute a short JS program over tools.* and models.*. Every host binding returns { ok: true, data } | { ok: false, error: { code, message, detail? } } without throwing.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "code": {
-                        "type": "string",
-                        "description": "JavaScript body executed inside QuickJS sandbox returning a JSON-serializable result."
-                    }
-                },
-                "required": ["code"],
-                "additionalProperties": false
-            }
-        }
-    })
-}
 
 #[derive(Debug, Clone)]
 pub struct CodemodeConfig {
@@ -48,7 +28,7 @@ impl CodemodeConfig {
     pub fn for_workspace(workspace_root: PathBuf) -> Self {
         Self {
             workspace_root,
-            write_paths: vec!["*".to_owned()],
+            write_paths: vec!["*".into()],
             host_cmd_timeout_cap_s: 86_400,
             vm_memory_limit_bytes: 64 * 1024 * 1024,
             script_timeout_ms: 60_000,
@@ -64,9 +44,6 @@ pub struct CodemodeResult {
     pub wall_ms: u64,
 }
 
-/// Semaphore-bounded System-1 client (`models.classify` / `models.extract`) strictly for
-/// mid-run high-fanout triage (filtering 20+ noisy hits or clustering >8 KB failure logs).
-/// Explicitly refuses final code verification prompts.
 #[derive(Debug, Clone)]
 pub struct System1Client {
     transport: LlmTransport,
@@ -82,121 +59,83 @@ impl System1Client {
         provider: ProviderConfig,
         role: RoleBinding,
         api_key: Option<String>,
-        max_concurrency: usize,
+        max_c: usize,
     ) -> Self {
         Self {
             transport,
             provider,
             role,
             api_key,
-            semaphore: Arc::new(Semaphore::new(max_concurrency.clamp(1, 4))),
+            semaphore: Arc::new(Semaphore::new(max_c.clamp(1, 4))),
         }
     }
-
     pub async fn classify(
         &self,
-        task_label: &str,
+        label: &str,
         items: &[String],
-        deadline: Option<&DeadlineWatch>,
+        dl: Option<&DeadlineWatch>,
     ) -> Result<serde_json::Value> {
-        let lower = task_label.to_ascii_lowercase();
-        if lower.contains("final code verif")
-            || lower.contains("approve patch")
-            || lower.contains("stage b")
-        {
+        let l = label.to_ascii_lowercase();
+        if l.contains("final code verif") || l.contains("approve patch") || l.contains("stage b") {
             return Err(EviternError::ProtocolGuard(
-                "System-1 models.classify is strictly for mid-run triage, NEVER final code verification"
-                    .to_owned(),
+                "System-1 classify is triage-only, never final verification".into(),
             ));
         }
-        let _permit = self
-            .semaphore
-            .acquire()
-            .await
-            .map_err(|e| EviternError::Runtime(format!("system1 semaphore closed: {e}")))?;
-        let prompt = format!(
-            "Triage task: {task_label}\nClassify/filter the following {} items and return compact JSON array of relevant indices + brief labels:\n{}",
-            items.len(),
-            items
-                .iter()
-                .enumerate()
-                .map(|(i, s)| format!("[{i}] {}", s.chars().take(240).collect::<String>()))
-                .collect::<Vec<_>>()
-                .join("\n")
-        );
-        let req = LlmRequest {
-            messages: vec![
-                ChatMessage {
-                    role: "system".to_owned(),
-                    content: "You are a fast System-1 triage classifier. Return valid JSON only."
-                        .to_owned(),
-                },
-                ChatMessage {
-                    role: "user".to_owned(),
-                    content: prompt,
-                },
-            ],
-            tools: None,
-            prompt_cache_key: None,
-            max_tokens: 512,
-            temperature: Some(0.0),
-            top_p: None,
-            stream: false,
-            prior_reasoning: Vec::new(),
-            retry_bump: false,
-        };
-        let resp = self
-            .transport
-            .send(
-                &self.provider,
-                &self.role,
-                self.api_key.as_deref(),
-                &req,
-                deadline,
-            )
-            .await?;
-        Ok(serde_json::json!({
-            "raw": resp.text,
-            "usage": resp.usage,
-            "wall_ms": (resp.throughput.total_wall_s * 1_000.0) as u64
-        }))
+        let body = items
+            .iter()
+            .enumerate()
+            .map(|(i, s)| format!("[{i}] {}", s.chars().take(240).collect::<String>()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.call(
+            "Fast System-1 triage classifier. Return JSON only.",
+            format!("Triage: {label}\n{body}"),
+            dl,
+        )
+        .await
     }
-
     pub async fn extract(
         &self,
-        schema_hint: &str,
+        hint: &str,
         blob: &str,
-        deadline: Option<&DeadlineWatch>,
+        dl: Option<&DeadlineWatch>,
     ) -> Result<serde_json::Value> {
-        let _permit = self
+        self.call(
+            "Extract compact JSON root-cause clusters only.",
+            format!(
+                "Schema: {hint}\n{}",
+                blob.chars().take(16_000).collect::<String>()
+            ),
+            dl,
+        )
+        .await
+    }
+    async fn call(
+        &self,
+        sys: &str,
+        user: String,
+        dl: Option<&DeadlineWatch>,
+    ) -> Result<serde_json::Value> {
+        let _p = self
             .semaphore
             .acquire()
             .await
-            .map_err(|e| EviternError::Runtime(format!("system1 semaphore closed: {e}")))?;
-        let req = LlmRequest {
-            messages: vec![
+            .map_err(|e| EviternError::Runtime(format!("semaphore: {e}")))?;
+        let mut req = LlmRequest::simple(
+            vec![
                 ChatMessage {
-                    role: "system".to_owned(),
-                    content: "Extract structured root-cause clusters as compact JSON only."
-                        .to_owned(),
+                    role: "system".into(),
+                    content: sys.into(),
                 },
                 ChatMessage {
-                    role: "user".to_owned(),
-                    content: format!(
-                        "Schema: {schema_hint}\nInput:\n{}",
-                        blob.chars().take(16_000).collect::<String>()
-                    ),
+                    role: "user".into(),
+                    content: user,
                 },
             ],
-            tools: None,
-            prompt_cache_key: None,
-            max_tokens: 512,
-            temperature: Some(0.0),
-            top_p: None,
-            stream: false,
-            prior_reasoning: Vec::new(),
-            retry_bump: false,
-        };
+            512,
+            false,
+        );
+        req.temperature = Some(0.0);
         let resp = self
             .transport
             .send(
@@ -204,19 +143,15 @@ impl System1Client {
                 &self.role,
                 self.api_key.as_deref(),
                 &req,
-                deadline,
+                dl,
             )
             .await?;
-        Ok(serde_json::json!({
-            "raw": resp.text,
-            "usage": resp.usage,
-            "wall_ms": (resp.throughput.total_wall_s * 1_000.0) as u64
-        }))
+        Ok(
+            serde_json::json!({"raw": resp.text, "usage": resp.usage, "wall_ms": (resp.throughput.total_wall_s * 1_000.0) as u64}),
+        )
     }
 }
 
-/// Real QuickJS sandbox engine executing JS scripts over `tools.*` with MiniMax PTC no-throw
-/// structured envelopes `{ ok: true, data } | { ok: false, error: { code, message, detail? } }`.
 pub struct CodemodeEngine {
     config: CodemodeConfig,
     scrubber: SecretScrubber,
@@ -228,7 +163,6 @@ impl std::fmt::Debug for CodemodeEngine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CodemodeEngine")
             .field("workspace_root", &self.config.workspace_root)
-            .field("has_system1", &self.system1.is_some())
             .finish()
     }
 }
@@ -247,311 +181,293 @@ impl CodemodeEngine {
         })
     }
 
-    /// Compact TypeScript signatures for core + deferred MCP tools (never bloated JSON Schemas).
-    pub fn compact_ts_signatures(&self, query: &str, limit: usize) -> String {
-        let mut lines = vec![
-            "declare namespace tools {".to_owned(),
-            "  type Res<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string; detail?: string } };".to_owned(),
-            "  function read_file(args: { path: string }): Res<{ content: string; bytes: number }>;".to_owned(),
-            "  function write_file(args: { path: string; content: string }): Res<{ bytes: number }>;".to_owned(),
-            "  function run_cmd(args: { command: string; timeout_s?: number }): Res<{ exit_code: number; stdout: string; stderr: string; wall_ms: number }>;".to_owned(),
-            "  function search_tools(args: { query: string; limit?: number }): Res<{ signatures: string }>;".to_owned(),
-            "  function compact_now(args?: { note?: string }): Res<{ scheduled: boolean }>;".to_owned(),
-            "  function zoom(args: { id: number; n: number }): Res<{ text: string }>;".to_owned(),
-        ];
-        if !query.trim().is_empty() {
-            for hit in self.mcp_registry.tool_search(query, limit) {
-                lines.push(format!(
-                    "  // mcp:{}\n  function {};",
-                    hit.server, hit.ts_signature
-                ));
-            }
-        }
-        lines.push("}".to_owned());
-        lines.join("\n")
-    }
-
     pub fn eval_script(&self, code: &str) -> Result<CodemodeResult> {
         let started = Instant::now();
         let rt = Runtime::new().map_err(|e| EviternError::Runtime(format!("quickjs init: {e}")))?;
         rt.set_memory_limit(self.config.vm_memory_limit_bytes);
-        let timeout_ms = self.config.script_timeout_ms;
-        let start_copy = started;
+        let tmo = self.config.script_timeout_ms;
         rt.set_interrupt_handler(Some(Box::new(move || {
-            start_copy.elapsed() >= Duration::from_millis(timeout_ms)
+            started.elapsed() >= Duration::from_millis(tmo)
         })));
         let ctx =
             Context::full(&rt).map_err(|e| EviternError::Runtime(format!("quickjs ctx: {e}")))?;
-
-        let workspace = self.config.workspace_root.clone();
-        let allowlist = self.config.write_paths.clone();
-        let host_cap_s = self.config.host_cmd_timeout_cap_s;
-        let scrubber = self.scrubber.clone();
-        let mcp_reg = self.mcp_registry.clone();
-        let system1 = self.system1.clone();
-        let (console_tx, console_rx) = std::sync::mpsc::channel::<String>();
+        let (ws, allow, cap, sc, reg, s1) = (
+            self.config.workspace_root.clone(),
+            self.config.write_paths.clone(),
+            self.config.host_cmd_timeout_cap_s,
+            self.scrubber,
+            self.mcp_registry.clone(),
+            self.system1.clone(),
+        );
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
 
         let eval_out: std::result::Result<String, String> = ctx.with(|ctx| {
-            let globals = ctx.globals();
-
-            let host_call = Function::new(ctx.clone(), move |op: String, args_json: String| -> String {
-                let parsed: serde_json::Value = match serde_json::from_str(&args_json) {
-                    Ok(v) => v,
-                    Err(e) => return err_envelope("invalid_json", &e.to_string(), None),
-                };
-                match op.as_str() {
-                    "read_file" => {
-                        let Some(rel) = parsed.get("path").and_then(serde_json::Value::as_str) else {
-                            return err_envelope("missing_arg", "path is required", None);
-                        };
-                        if rel.contains("..") || rel.starts_with('/') {
-                            return err_envelope("path_denied", "relative workspace path required", Some(rel));
-                        }
-                        let full = workspace.join(rel);
-                        match std::fs::read_to_string(&full) {
-                            Ok(content) => {
-                                let clean = scrubber.scrub(&content);
-                                let bytes = clean.len();
-                                ok_envelope(serde_json::json!({"content": clean, "bytes": bytes}))
-                            }
-                            Err(e) => err_envelope("io_error", &e.to_string(), Some(rel)),
-                        }
-                    }
-                    "write_file" => {
-                        let Some(rel) = parsed.get("path").and_then(serde_json::Value::as_str) else {
-                            return err_envelope("missing_arg", "path is required", None);
-                        };
-                        let Some(content) = parsed.get("content").and_then(serde_json::Value::as_str) else {
-                            return err_envelope("missing_arg", "content is required", None);
-                        };
-                        let norm_rel = rel.trim_start_matches("./").replace('\\', "/");
-                        if norm_rel.is_empty()
-                            || norm_rel.starts_with('/')
-                            || norm_rel.split('/').any(|seg| seg == "..")
-                        {
-                            return err_envelope("path_denied", "path escapes workspace", Some(rel));
-                        }
-                        let allowed = !allowlist.is_empty()
-                            && allowlist.iter().any(|raw_a| {
-                                let a = raw_a
-                                    .trim_start_matches("./")
-                                    .replace('\\', "/")
-                                    .trim_end_matches('/')
-                                    .to_owned();
-                                a == "*" || norm_rel == a || (!a.is_empty() && norm_rel.starts_with(&format!("{a}/")))
-                            });
-                        if !allowed {
-                            return err_envelope("write_path_denied", "path outside write_paths allowlist", Some(rel));
-                        }
-                        let full = workspace.join(rel);
-                        if let Some(p) = full.parent() {
-                            let _ = std::fs::create_dir_all(p);
-                        }
-                        let clean = scrubber.scrub(content);
-                        match std::fs::write(&full, &clean) {
-                            Ok(()) => ok_envelope(serde_json::json!({"bytes": clean.len()})),
-                            Err(e) => err_envelope("io_error", &e.to_string(), Some(rel)),
-                        }
-                    }
-                    "run_cmd" => {
-                        let Some(command) = parsed.get("command").and_then(serde_json::Value::as_str) else {
-                            return err_envelope("missing_arg", "command is required", None);
-                        };
-                        let timeout_s = parsed
-                            .get("timeout_s")
-                            .and_then(serde_json::Value::as_u64)
-                            .unwrap_or(60);
-                        let res = tokio::task::block_in_place(|| {
-                            tokio::runtime::Handle::current().block_on(run_isolated_command(
-                                command,
-                                &workspace,
-                                timeout_s,
-                                host_cap_s,
-                                None,
-                            ))
-                        });
-                        match res {
-                            Ok(o) => ok_envelope(serde_json::json!({
-                                "exit_code": o.exit_code,
-                                "stdout": scrubber.scrub(&o.stdout),
-                                "stderr": scrubber.scrub(&o.stderr),
-                                "wall_ms": o.wall_ms,
-                                "timed_out": o.timed_out
-                            })),
-                            Err(e) => err_envelope("exec_error", &e.to_string(), None),
-                        }
-                    }
-                    "search_tools" => {
-                        let q = parsed.get("query").and_then(serde_json::Value::as_str).unwrap_or("");
-                        let limit = parsed
-                            .get("limit")
-                            .and_then(serde_json::Value::as_u64)
-                            .map_or(8, |v| v as usize);
-                        let hits = mcp_reg.tool_search(q, limit);
-                        ok_envelope(serde_json::json!({"hits": hits}))
-                    }
-                    "compact_now" => {
-                        let note = parsed.get("note").and_then(serde_json::Value::as_str);
-                        ok_envelope(serde_json::json!({"scheduled": true, "note": note}))
-                    }
-                    "models_classify" => {
-                        let Some(ref s1) = system1 else {
-                            return err_envelope("system1_unconfigured", "no system1 role configured", None);
-                        };
-                        let label = parsed.get("label").and_then(serde_json::Value::as_str).unwrap_or("triage");
-                        let Some(raw_items) = parsed.get("items").and_then(serde_json::Value::as_array) else {
-                            return err_envelope("missing_arg", "items array is required for models.classify", None);
-                        };
-                        let items: Vec<String> = raw_items
-                            .iter()
-                            .filter_map(|v| v.as_str().map(ToOwned::to_owned))
-                            .collect();
-                        let res = tokio::task::block_in_place(|| {
-                            tokio::runtime::Handle::current().block_on(s1.classify(label, &items, None))
-                        });
-                        match res {
-                            Ok(v) => ok_envelope(v),
-                            Err(e) => err_envelope("system1_error", &e.to_string(), None),
-                        }
-                    }
-                    "models_extract" => {
-                        let Some(ref s1) = system1 else {
-                            return err_envelope("system1_unconfigured", "no system1 role configured", None);
-                        };
-                        let hint = parsed.get("schema").and_then(serde_json::Value::as_str).unwrap_or("clusters");
-                        let blob = parsed.get("text").and_then(serde_json::Value::as_str).unwrap_or("");
-                        let res = tokio::task::block_in_place(|| {
-                            tokio::runtime::Handle::current().block_on(s1.extract(hint, blob, None))
-                        });
-                        match res {
-                            Ok(v) => ok_envelope(v),
-                            Err(e) => err_envelope("system1_error", &e.to_string(), None),
-                        }
-                    }
-                    other => err_envelope("unknown_tool", &format!("unknown host tool '{other}'"), None),
+            let g = ctx.globals();
+            let hc = Function::new(ctx.clone(), move |op: String, raw: String| -> String {
+                match serde_json::from_str::<serde_json::Value>(&raw) {
+                    Ok(v) => dispatch_host(&op, &v, &ws, &allow, cap, &sc, &reg, s1.as_ref()),
+                    Err(e) => err_env("invalid_json", &e.to_string(), None),
                 }
-            })
-            .map_err(|e| format!("bind __host_call: {e}"))?;
-
-            let log_fn = Function::new(ctx.clone(), move |line: String| {
-                let _ = console_tx.send(line);
-            })
-            .map_err(|e| format!("bind __console_log: {e}"))?;
-
-            globals
-                .set("__host_call", host_call)
-                .map_err(|e| format!("set __host_call: {e}"))?;
-            globals
-                .set("__console_log", log_fn)
-                .map_err(|e| format!("set __console_log: {e}"))?;
-
-            let preamble = r#"
-                const __invoke = (op, args) => JSON.parse(__host_call(op, JSON.stringify(args || {})));
-                const tools = {
-                    read_file: (args) => __invoke("read_file", args),
-                    write_file: (args) => __invoke("write_file", args),
-                    run_cmd: (args) => __invoke("run_cmd", args),
-                    search_tools: (args) => __invoke("search_tools", args),
-                    compact_now: (args) => __invoke("compact_now", args),
-                };
-                const models = {
-                    classify: (args) => __invoke("models_classify", args),
-                    extract: (args) => __invoke("models_extract", args),
-                };
-                const console = {
-                    log: (...a) => __console_log(a.map(x => typeof x === "string" ? x : JSON.stringify(x)).join(" ")),
-                    warn: (...a) => __console_log("[warn] " + a.join(" ")),
-                    error: (...a) => __console_log("[err] " + a.join(" ")),
-                };
-            "#;
-            ctx.eval::<(), _>(preamble)
-                .map_err(|e| format!("preamble failed: {e}"))?;
-
-            let wrapped = format!("JSON.stringify((function() {{\n{code}\n}})())");
+            }).map_err(|e| format!("bind host: {e}"))?;
+            let lf = Function::new(ctx.clone(), move |line: String| { let _ = tx.send(line); }).map_err(|e| format!("bind log: {e}"))?;
+            g.set("__host_call", hc).map_err(|e| format!("set host: {e}"))?;
+            g.set("__console_log", lf).map_err(|e| format!("set log: {e}"))?;
+            let wrapped = format!(
+                r#"const __i=(o,a)=>JSON.parse(__host_call(o,JSON.stringify(a||{{}})));
+const tools={{read_file:a=>__i("read_file",a),write_file:a=>__i("write_file",a),run_cmd:a=>__i("run_cmd",a),search_tools:a=>__i("search_tools",a),compact_now:a=>__i("compact_now",a)}};
+const models={{classify:a=>__i("models_classify",a),extract:a=>__i("models_extract",a)}};
+const console={{log:(...x)=>__console_log(x.map(v=>typeof v==="string"?v:JSON.stringify(v)).join(" "))}};
+JSON.stringify((()=>{{{code}}})()??null);"#
+            );
             match ctx.eval::<rquickjs::Value, _>(wrapped) {
-                Ok(val) => {
-                    if let Some(s) = val.as_string().and_then(|js| js.to_string().ok()) {
-                        Ok(s)
-                    } else {
-                        Ok("null".to_owned())
-                    }
-                }
-                Err(e) => Err(format!("script error: {e}")),
+                Ok(v) => v.as_string().and_then(|s| s.to_string().ok()).ok_or_else(|| "non-JSON script result".into()),
+                Err(e) => Err(format!("quickjs eval: {e}")),
             }
         });
-
-        let console_lines: Vec<String> = console_rx.try_iter().collect();
+        let console_lines = rx.try_iter().map(|l| self.scrubber.scrub(&l)).collect();
         let wall_ms = started.elapsed().as_millis() as u64;
-        match eval_out {
-            Ok(json_str) => {
-                let value = serde_json::from_str(&json_str)
-                    .unwrap_or_else(|_| serde_json::Value::String(json_str));
-                Ok(CodemodeResult {
-                    ok: true,
-                    value,
-                    console_lines,
-                    wall_ms,
-                })
-            }
-            Err(msg) => Ok(CodemodeResult {
-                ok: false,
-                value: serde_json::json!({ "error": msg }),
+        Ok(match eval_out {
+            Ok(raw) => CodemodeResult {
+                ok: true,
+                value: serde_json::from_str(&raw).unwrap_or(serde_json::Value::String(raw)),
                 console_lines,
                 wall_ms,
-            }),
+            },
+            Err(e) => CodemodeResult {
+                ok: false,
+                value: serde_json::json!({"error": e}),
+                console_lines,
+                wall_ms,
+            },
+        })
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "dispatches QuickJS host bindings"
+)]
+fn dispatch_host(
+    op: &str,
+    v: &serde_json::Value,
+    ws: &Path,
+    allow: &[String],
+    cap: u64,
+    sc: &SecretScrubber,
+    reg: &McpRegistry,
+    s1: Option<&System1Client>,
+) -> String {
+    let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str);
+    match op {
+        "read_file" => match s("path") {
+            None => err_env("missing_arg", "path required", None),
+            Some(rel) => match resolve_confined(ws, rel, false) {
+                Err(m) => err_env("path_denied", &m, Some(rel)),
+                Ok((full, _)) => match std::fs::read_to_string(&full) {
+                    Ok(c) => {
+                        let cl = sc.scrub(&c);
+                        ok_env(serde_json::json!({"content": cl, "bytes": cl.len()}))
+                    }
+                    Err(e) => err_env("io_error", &e.to_string(), Some(rel)),
+                },
+            },
+        },
+        "write_file" => match (s("path"), s("content")) {
+            (Some(rel), Some(content)) => match resolve_confined(ws, rel, true) {
+                Err(m) => err_env("path_denied", &m, Some(rel)),
+                Ok((_, norm)) if !is_path_allowed(&norm, allow) => {
+                    err_env("write_path_denied", "outside write_paths", Some(rel))
+                }
+                Ok((full, _)) => {
+                    if let Some(p) = full.parent() {
+                        let _ = std::fs::create_dir_all(p);
+                    }
+                    let cl = sc.scrub(content);
+                    match std::fs::write(&full, &cl) {
+                        Ok(()) => ok_env(serde_json::json!({"bytes": cl.len()})),
+                        Err(e) => err_env("io_error", &e.to_string(), Some(rel)),
+                    }
+                }
+            },
+            _ => err_env("missing_arg", "path and content required", None),
+        },
+        "run_cmd" => match s("command") {
+            None => err_env("missing_arg", "command required", None),
+            Some(cmd) => {
+                let tmo = v
+                    .get("timeout_s")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(60);
+                let restricted = !allow.iter().any(|a| a.trim() == "*");
+                let before = if restricted {
+                    snap_tree(ws)
+                } else {
+                    BTreeMap::new()
+                };
+                let res = tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current()
+                        .block_on(run_isolated_command(cmd, ws, tmo, cap, None))
+                });
+                if restricted {
+                    let mut bad = Vec::new();
+                    for (rel, meta) in snap_tree(ws) {
+                        if before.get(&rel) != Some(&meta) && !is_path_allowed(&rel, allow) {
+                            if !before.contains_key(&rel) {
+                                let _ = std::fs::remove_file(ws.join(&rel));
+                            }
+                            bad.push(rel);
+                        }
+                    }
+                    if !bad.is_empty() {
+                        return err_env(
+                            "write_path_denied",
+                            "run_cmd modified disallowed paths",
+                            Some(&bad.join(", ")),
+                        );
+                    }
+                }
+                match res {
+                    Ok(o) => ok_env(
+                        serde_json::json!({"exit_code": o.exit_code, "stdout": sc.scrub(&o.stdout), "stderr": sc.scrub(&o.stderr), "wall_ms": o.wall_ms, "timed_out": o.timed_out}),
+                    ),
+                    Err(e) => err_env("exec_error", &e.to_string(), None),
+                }
+            }
+        },
+        "search_tools" => ok_env(
+            serde_json::json!({"hits": reg.tool_search(s("query").unwrap_or(""), v.get("limit").and_then(serde_json::Value::as_u64).map_or(8, |x| x as usize))}),
+        ),
+        "compact_now" => ok_env(serde_json::json!({"scheduled": true, "note": v.get("note")})),
+        "models_classify" | "models_extract" => match s1 {
+            None => err_env("system1_unconfigured", "no system1 role", None),
+            Some(c) => {
+                let res = if op == "models_classify" {
+                    let Some(arr) = v.get("items").and_then(serde_json::Value::as_array) else {
+                        return err_env("missing_arg", "items required", None);
+                    };
+                    let items: Vec<String> = arr
+                        .iter()
+                        .filter_map(|x| x.as_str().map(ToOwned::to_owned))
+                        .collect();
+                    tokio::task::block_in_place(|| {
+                        tokio::runtime::Handle::current().block_on(c.classify(
+                            s("label").unwrap_or("triage"),
+                            &items,
+                            None,
+                        ))
+                    })
+                } else {
+                    tokio::task::block_in_place(|| {
+                        tokio::runtime::Handle::current().block_on(c.extract(
+                            s("schema").unwrap_or("clusters"),
+                            s("text").unwrap_or(""),
+                            None,
+                        ))
+                    })
+                };
+                match res {
+                    Ok(x) => ok_env(x),
+                    Err(e) => err_env("system1_error", &e.to_string(), None),
+                }
+            }
+        },
+        other => err_env("unknown_tool", &format!("unknown tool '{other}'"), None),
+    }
+}
+
+/// Canonical workspace + symlink escape confinement (fixes INV-17).
+fn resolve_confined(
+    ws: &Path,
+    rel: &str,
+    for_write: bool,
+) -> std::result::Result<(PathBuf, String), String> {
+    let norm = canonical_rel_path(rel).map_err(|e| e.to_string())?;
+    let canon_ws = std::fs::canonicalize(ws).map_err(|e| e.to_string())?;
+    let mut cur = canon_ws.clone();
+    for part in norm.split('/') {
+        cur.push(part);
+        if let Ok(m) = std::fs::symlink_metadata(&cur)
+            && m.file_type().is_symlink()
+        {
+            if for_write {
+                return Err("symlink write refused".into());
+            }
+            let target =
+                std::fs::canonicalize(&cur).map_err(|e| format!("dangling symlink: {e}"))?;
+            if !target.starts_with(&canon_ws) {
+                return Err("symlink escapes workspace".into());
+            }
         }
     }
-}
-
-fn ok_envelope(data: serde_json::Value) -> String {
-    serde_json::json!({ "ok": true, "data": data }).to_string()
-}
-
-fn err_envelope(code: &str, message: &str, detail: Option<&str>) -> String {
-    let mut err = serde_json::Map::new();
-    err.insert(
-        "code".to_owned(),
-        serde_json::Value::String(code.to_owned()),
-    );
-    err.insert(
-        "message".to_owned(),
-        serde_json::Value::String(message.to_owned()),
-    );
-    if let Some(d) = detail {
-        err.insert("detail".to_owned(), serde_json::Value::String(d.to_owned()));
+    let cand = canon_ws.join(&norm);
+    if cand.exists() {
+        let ct = std::fs::canonicalize(&cand).map_err(|e| e.to_string())?;
+        if !ct.starts_with(&canon_ws) {
+            return Err("path escapes workspace".into());
+        }
+        Ok((ct, norm))
+    } else {
+        Ok((cand, norm))
     }
-    serde_json::json!({ "ok": false, "error": err }).to_string()
+}
+
+fn snap_tree(root: &Path) -> BTreeMap<String, (u64, u128)> {
+    fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<String, (u64, u128)>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            let Ok(m) = std::fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if m.is_dir() {
+                if e.file_name() != ".git" {
+                    walk(base, &p, out);
+                }
+            } else if let Ok(rel) = p.strip_prefix(base)
+                && let Some(s) = rel.to_str()
+            {
+                let mt = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos());
+                out.insert(s.replace('\\', "/"), (m.len(), mt));
+            }
+        }
+    }
+    let mut m = BTreeMap::new();
+    walk(root, root, &mut m);
+    m
+}
+
+fn ok_env(data: serde_json::Value) -> String {
+    serde_json::json!({"ok": true, "data": data}).to_string()
+}
+fn err_env(code: &str, msg: &str, detail: Option<&str>) -> String {
+    serde_json::json!({"ok": false, "error": {"code": code, "message": msg, "detail": detail}})
+        .to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use evitern_core::unique_id;
 
     #[tokio::test(flavor = "multi_thread")]
     async fn codemode_no_throw_envelopes_preserve_sibling_results_on_partial_failure() -> Result<()>
     {
-        let tmp = std::env::temp_dir().join(format!("evitern_cm_{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&tmp)?;
-        std::fs::write(tmp.join("hello.txt"), "rust-ok")?;
-
-        let cfg = CodemodeConfig::for_workspace(tmp.clone());
-        let reg = McpRegistry::new(128_000)?;
-        let engine = CodemodeEngine::new(cfg, reg, None)?;
-
-        let res = engine.eval_script(
-            r#"
-            const bad = tools.read_file({ path: "does_not_exist.txt" });
-            const good = tools.read_file({ path: "hello.txt" });
-            console.log("batch finished");
-            return { bad_ok: bad.ok, bad_code: bad.error.code, good_ok: good.ok, text: good.data.content };
-            "#,
-        )?;
-        assert!(res.ok);
-        assert_eq!(res.value["bad_ok"], false);
-        assert_eq!(res.value["bad_code"], "io_error");
-        assert_eq!(res.value["good_ok"], true);
-        assert_eq!(res.value["text"], "rust-ok");
-        assert_eq!(res.console_lines, vec!["batch finished".to_owned()]);
+        let tmp = std::env::temp_dir().join(format!("evitern_cm_{}", unique_id()));
+        std::fs::create_dir_all(tmp.join("src"))?;
+        std::fs::write(tmp.join("src/ok.txt"), "hello")?;
+        let mut cfg = CodemodeConfig::for_workspace(tmp.clone());
+        cfg.write_paths = vec!["src".into()];
+        let engine = CodemodeEngine::new(cfg, McpRegistry::new(128_000)?, None)?;
+        let res = engine.eval_script(r#"return {a:tools.read_file({path:"src/ok.txt"}).ok,b:tools.read_file({path:"../etc/passwd"}).ok,c:tools.write_file({path:"out.txt",content:"x"}).ok};"#)?;
+        assert!(
+            res.ok && res.value["a"] == true && res.value["b"] == false && res.value["c"] == false
+        );
         let _ = std::fs::remove_dir_all(&tmp);
         Ok(())
     }

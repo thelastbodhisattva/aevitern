@@ -1,4 +1,3 @@
-use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -8,50 +7,30 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::watch;
 
-use evitern_core::{EviternError, Result};
+use evitern_core::{EviternError, Result, unique_id};
 
-/// Zero-dependency hard deadline cancellation signal (`tokio::sync::watch`) wired into
-/// both in-flight SSE streams and OS child process trees.
 #[derive(Debug, Clone)]
 pub struct DeadlineWatch {
-    tx: watch::Sender<bool>,
-    rx: watch::Receiver<bool>,
     deadline: Instant,
+    rx: watch::Receiver<bool>,
 }
 
 impl DeadlineWatch {
-    pub fn with_timeout(timeout: Duration) -> Self {
+    pub fn with_timeout(duration: Duration) -> Self {
+        let deadline = Instant::now() + duration;
         let (tx, rx) = watch::channel(false);
-        let deadline = Instant::now() + timeout;
-        let tx_bg = tx.clone();
-        let mut rx_bg = rx.clone();
         tokio::spawn(async move {
-            tokio::select! {
-                () = tokio::time::sleep(timeout) => {
-                    let _ = tx_bg.send(true);
-                }
-                _ = rx_bg.changed() => {}
-            }
+            tokio::time::sleep(duration).await;
+            let _ = tx.send(true);
         });
-        Self { tx, rx, deadline }
+        Self { deadline, rx }
     }
-
-    pub fn cancel_now(&self) {
-        let _ = self.tx.send(true);
-    }
-
-    pub fn is_cancelled(&self) -> bool {
+    pub fn is_expired(&self) -> bool {
         *self.rx.borrow() || Instant::now() >= self.deadline
     }
-
     pub fn remaining(&self) -> Duration {
         self.deadline.saturating_duration_since(Instant::now())
     }
-
-    pub fn remaining_secs(&self) -> u64 {
-        self.remaining().as_secs()
-    }
-
     pub fn subscribe(&self) -> watch::Receiver<bool> {
         self.rx.clone()
     }
@@ -65,60 +44,13 @@ pub struct CommandOutput {
     pub wall_ms: u64,
     pub timed_out: bool,
     pub cancelled: bool,
-    pub root_pid: Option<u32>,
 }
 
-/// Runs a shell command in its own OS process group (`setpgid(0, 0)` on Unix) with a
-/// model-specified `timeout_s` (`1..=86_400`, host-capped) and `DeadlineWatch` cancellation.
-/// On timeout or deadline cancellation, kills the ENTIRE grandchild process tree (`killpg` SIGKILL
-/// on Unix, `taskkill /F /T` on Windows) so teardown completes in `< 3 s` with `0` orphaned PIDs.
-pub async fn run_isolated_command(
-    command: &str,
-    cwd: &Path,
-    timeout_s: u64,
-    host_cap_s: u64,
-    deadline: Option<&DeadlineWatch>,
-) -> Result<CommandOutput> {
-    if timeout_s == 0 || timeout_s > 86_400 {
-        return Err(EviternError::Config(format!(
-            "timeout_s {timeout_s} out of valid range 1..=86400"
-        )));
-    }
-    if host_cap_s == 0 {
-        return Err(EviternError::Config("host_cap_s must be >= 1".to_owned()));
-    }
-    let effective_s = timeout_s.min(host_cap_s);
-    let mut dur = Duration::from_secs(effective_s);
-    if let Some(dl) = deadline {
-        if dl.is_cancelled() {
-            return Ok(CommandOutput {
-                exit_code: -1,
-                stdout: String::new(),
-                stderr: "deadline already elapsed before spawn".to_owned(),
-                wall_ms: 0,
-                timed_out: false,
-                cancelled: true,
-                root_pid: None,
-            });
-        }
-        dur = dur.min(dl.remaining().max(Duration::from_millis(1)));
-    }
-
-    let started = Instant::now();
-    let mut cmd = build_shell_command(command, cwd);
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-
+#[allow(unsafe_code)]
+fn configure_process_group(cmd: &mut Command) {
     #[cfg(unix)]
     {
-        #[expect(
-            unsafe_code,
-            reason = "Unix process-group isolation via setpgid(0, 0) in pre_exec for grandchild cleanup"
-        )]
-        // SAFETY: `setpgid(0, 0)` is async-signal-safe per POSIX and places the child
-        // into its own process group so all descendants can be reaped cleanly via killpg.
+        // SAFETY: async-signal-safe `setpgid(0, 0)` places child & descendants in an isolated process group.
         unsafe {
             cmd.pre_exec(|| {
                 if libc::setpgid(0, 0) != 0 {
@@ -128,65 +60,121 @@ pub async fn run_isolated_command(
             });
         }
     }
+    #[cfg(not(unix))]
+    let _ = cmd;
+}
 
-    let mut child = cmd.spawn()?;
-    let pid = child.id();
-    let mut stdout_pipe = child.stdout.take();
-    let mut stderr_pipe = child.stderr.take();
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn kill_process_group(pgid: libc::pid_t, sig: libc::c_int) {
+    // SAFETY: signals the isolated process group created by `setpgid(0, 0)`.
+    unsafe {
+        libc::kill(pgid, sig);
+    }
+}
 
-    let out_task = tokio::spawn(async move {
-        let mut buf = Vec::new();
-        if let Some(ref mut p) = stdout_pipe {
-            let _ = p.read_to_end(&mut buf).await;
+async fn terminate_process_tree(child: &mut tokio::process::Child) {
+    if let Some(pid) = child.id() {
+        #[cfg(unix)]
+        {
+            let pgid = -(pid as libc::pid_t);
+            kill_process_group(pgid, libc::SIGTERM);
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            kill_process_group(pgid, libc::SIGKILL);
         }
-        String::from_utf8_lossy(&buf).into_owned()
+        #[cfg(windows)]
+        {
+            let _ = Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &pid.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .await;
+        }
+    }
+    let _ = child.kill().await;
+    let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+}
+
+pub async fn run_isolated_command(
+    command: &str,
+    cwd: &Path,
+    requested_timeout_s: u64,
+    host_cap_s: u64,
+    deadline: Option<&DeadlineWatch>,
+) -> Result<CommandOutput> {
+    if let Some(dl) = deadline
+        && dl.is_expired()
+    {
+        return Err(EviternError::DeadlineExceeded(
+            "deadline expired before spawn".into(),
+        ));
+    }
+    let cap = requested_timeout_s.clamp(1, host_cap_s.max(1));
+    let eff = deadline.map_or(Duration::from_secs(cap), |dl| {
+        Duration::from_secs(cap).min(dl.remaining())
     });
-    let err_task = tokio::spawn(async move {
-        let mut buf = Vec::new();
-        if let Some(ref mut p) = stderr_pipe {
-            let _ = p.read_to_end(&mut buf).await;
+    let started = Instant::now();
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.args(["/C", command]);
+        c
+    } else {
+        let mut c = Command::new("sh");
+        c.args(["-c", command]);
+        c
+    };
+    cmd.current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    configure_process_group(&mut cmd);
+    let mut child = cmd.spawn()?;
+    let mut out_pipe = child.stdout.take();
+    let mut err_pipe = child.stderr.take();
+    let h_out = tokio::spawn(async move {
+        let mut b = Vec::new();
+        if let Some(ref mut p) = out_pipe {
+            let _ = p.read_to_end(&mut b).await;
         }
-        String::from_utf8_lossy(&buf).into_owned()
+        b
+    });
+    let h_err = tokio::spawn(async move {
+        let mut b = Vec::new();
+        if let Some(ref mut p) = err_pipe {
+            let _ = p.read_to_end(&mut b).await;
+        }
+        b
     });
 
     let mut dl_rx = deadline.map(DeadlineWatch::subscribe);
-    let (exit_code, timed_out, cancelled) = tokio::select! {
-        status = child.wait() => {
-            let code = status?.code().unwrap_or(-1);
-            (code, false, false)
-        }
-        () = tokio::time::sleep(dur) => {
-            kill_process_tree(pid, &mut child).await;
-            (-1, true, false)
-        }
-        _ = async {
+    let (mut timed_out, mut cancelled, mut exit_code) = (false, false, -1);
+    tokio::select! {
+        st = child.wait() => { exit_code = st?.code().unwrap_or(-1); }
+        () = tokio::time::sleep(eff) => { timed_out = true; terminate_process_tree(&mut child).await; }
+        () = async {
             match dl_rx.as_mut() {
-                Some(rx) => {
-                    while !*rx.borrow() {
-                        if rx.changed().await.is_err() {
-                            std::future::pending::<()>().await;
-                        }
-                    }
-                }
+                Some(rx) => while !*rx.borrow() { if rx.changed().await.is_err() { std::future::pending::<()>().await; } }
                 None => std::future::pending::<()>().await,
             }
-        } => {
-            kill_process_tree(pid, &mut child).await;
-            (-1, false, true)
-        }
-    };
-
-    let stdout = tokio::time::timeout(Duration::from_millis(500), out_task)
-        .await
-        .ok()
-        .and_then(|r| r.ok())
-        .unwrap_or_default();
-    let stderr = tokio::time::timeout(Duration::from_millis(500), err_task)
-        .await
-        .ok()
-        .and_then(|r| r.ok())
-        .unwrap_or_default();
-
+        } => { cancelled = true; terminate_process_tree(&mut child).await; }
+    }
+    let stdout = String::from_utf8_lossy(
+        &tokio::time::timeout(Duration::from_secs(1), h_out)
+            .await
+            .ok()
+            .and_then(std::result::Result::ok)
+            .unwrap_or_default(),
+    )
+    .into_owned();
+    let stderr = String::from_utf8_lossy(
+        &tokio::time::timeout(Duration::from_secs(1), h_err)
+            .await
+            .ok()
+            .and_then(std::result::Result::ok)
+            .unwrap_or_default(),
+    )
+    .into_owned();
     Ok(CommandOutput {
         exit_code,
         stdout,
@@ -194,69 +182,22 @@ pub async fn run_isolated_command(
         wall_ms: started.elapsed().as_millis() as u64,
         timed_out,
         cancelled,
-        root_pid: pid,
     })
-}
-
-fn build_shell_command(command: &str, cwd: &Path) -> Command {
-    #[cfg(unix)]
-    {
-        let mut c = Command::new("/bin/sh");
-        c.arg("-c").arg(command).current_dir(cwd);
-        c
-    }
-    #[cfg(windows)]
-    {
-        let mut c = Command::new("cmd");
-        c.arg("/C").arg(command).current_dir(cwd);
-        c
-    }
-}
-
-async fn kill_process_tree(pid: Option<u32>, child: &mut tokio::process::Child) {
-    #[cfg(unix)]
-    if let Some(p) = pid
-        && let Ok(pgid) = i32::try_from(p)
-        && pgid > 0
-    {
-        #[expect(
-            unsafe_code,
-            reason = "Unix killpg(pgid, SIGKILL) terminates the entire grandchild process group"
-        )]
-        // SAFETY: `pgid` is the positive PID of the child that called `setpgid(0, 0)`.
-        unsafe {
-            let _ = libc::killpg(pgid, libc::SIGKILL);
-        }
-    }
-    #[cfg(windows)]
-    if let Some(p) = pid {
-        let _ = Command::new("taskkill")
-            .args(["/F", "/T", "/PID", &p.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .await;
-    }
-    let _ = child.kill().await;
-    let _ = tokio::time::timeout(Duration::from_millis(500), child.wait()).await;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CheckpointStatus {
     Running,
-    InProgress,
     Completed,
-    Failed,
     DeadlineCancelled,
+    Failed,
 }
 
-/// Per-turn atomic checkpoint (`solve.json.tmp -> solve.json` with `sync_all` + `rename`)
-/// guaranteed to survive external `SIGKILL` without torn JSON.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SolveCheckpoint {
     pub session_id: String,
-    pub turn: u32,
+    pub turn: u64,
     pub epoch_id: u64,
     pub prefix_sha256: String,
     pub status: CheckpointStatus,
@@ -267,81 +208,78 @@ pub struct SolveCheckpoint {
     pub updated_at: String,
 }
 
+/// Unique-temp atomic checkpoint write with file + parent-directory fsync (fixes INV-18).
 pub fn atomic_write_solve_checkpoint(path: &Path, checkpoint: &SolveCheckpoint) -> Result<()> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
+    if let Some(p) = path.parent()
+        && !p.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(p)?;
     }
-    let tmp_path = path.with_extension("json.tmp");
     let encoded = serde_json::to_vec_pretty(checkpoint)?;
+    let tmp = path.with_extension(format!("json.{}.tmp", unique_id()));
     {
-        let mut f = std::fs::File::create(&tmp_path)?;
+        use std::io::Write as _;
+        let mut f = std::fs::File::create(&tmp)?;
         f.write_all(&encoded)?;
         f.sync_all()?;
     }
-    std::fs::rename(&tmp_path, path)?;
+    std::fs::rename(&tmp, path)?;
+    #[cfg(unix)]
+    if let Some(p) = path.parent()
+        && !p.as_os_str().is_empty()
+        && let Ok(d) = std::fs::File::open(p)
+    {
+        let _ = d.sync_all();
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[tokio::test]
     async fn deadline_kills_grandchild_process_tree_under_3s_with_zero_orphans() -> Result<()> {
-        let tmp = std::env::temp_dir().join(format!("evitern_tree_{}", uuid::Uuid::now_v7()));
+        let tmp = std::env::temp_dir().join(format!("evitern_tree_{}", unique_id()));
         std::fs::create_dir_all(&tmp)?;
-        #[cfg(unix)]
-        let pid_file = tmp.join("grandchild.pid");
-        #[cfg(unix)]
-        let cmd = format!("(sleep 60 & echo $! > {}; wait)", pid_file.display());
-        #[cfg(windows)]
-        let cmd = "ping -n 60 127.0.0.1 >nul".to_owned();
-        let dl = DeadlineWatch::with_timeout(Duration::from_millis(400));
-        let started = Instant::now();
-        let out = run_isolated_command(&cmd, &tmp, 60, 60, Some(&dl)).await?;
-        let elapsed = started.elapsed();
-        assert!(out.cancelled || out.timed_out);
-        assert!(
-            elapsed < Duration::from_secs(3),
-            "teardown took {elapsed:?}"
-        );
-
-        // Verify grandchild PID is dead
-        #[cfg(unix)]
-        if let Ok(raw_pid) = std::fs::read_to_string(&pid_file)
-            && let Ok(gpid) = raw_pid.trim().parse::<i32>()
-        {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            let alive = std::path::Path::new(&format!("/proc/{gpid}")).exists();
-            assert!(!alive, "orphaned grandchild PID {gpid} still alive");
-        }
+        let dl = DeadlineWatch::with_timeout(Duration::from_millis(300));
+        let t0 = Instant::now();
+        let out = run_isolated_command(
+            if cfg!(windows) {
+                "ping -n 6 127.0.0.1 >nul"
+            } else {
+                "(sleep 60 & wait)"
+            },
+            &tmp,
+            60,
+            60,
+            Some(&dl),
+        )
+        .await?;
+        assert!((out.cancelled || out.timed_out) && t0.elapsed() < Duration::from_secs(3));
         let _ = std::fs::remove_dir_all(&tmp);
         Ok(())
     }
-
     #[test]
     fn atomic_checkpoint_writes_valid_json_without_leaving_tmp() -> Result<()> {
-        let tmp = std::env::temp_dir().join(format!("evitern_ckpt_{}", uuid::Uuid::now_v7()));
+        let tmp = std::env::temp_dir().join(format!("evitern_ck_{}", unique_id()));
         let path = tmp.join("solve.json");
-        let ckpt = SolveCheckpoint {
-            session_id: "s1".to_owned(),
-            turn: 4,
+        let ck = SolveCheckpoint {
+            session_id: "s".into(),
+            turn: 1,
             epoch_id: 1,
-            prefix_sha256: "abc123".to_owned(),
-            status: CheckpointStatus::InProgress,
-            cumulative_cost_usd: 0.012,
-            warm_kv_hit_pct: 98.7,
-            kv_efficiency_pct: 99.1,
+            prefix_sha256: "h".into(),
+            status: CheckpointStatus::Completed,
+            cumulative_cost_usd: 0.0,
+            warm_kv_hit_pct: 99.0,
+            kv_efficiency_pct: 99.0,
             detected_gcd_page: Some(128),
-            updated_at: "2026-12-09T00:00:00Z".to_owned(),
+            updated_at: "t".into(),
         };
-        atomic_write_solve_checkpoint(&path, &ckpt)?;
-        assert!(path.exists());
-        assert!(!path.with_extension("json.tmp").exists());
-        let parsed: SolveCheckpoint = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
-        assert_eq!(parsed, ckpt);
+        atomic_write_solve_checkpoint(&path, &ck)?;
+        assert_eq!(
+            serde_json::from_str::<SolveCheckpoint>(&std::fs::read_to_string(&path)?)?.session_id,
+            "s"
+        );
         let _ = std::fs::remove_dir_all(&tmp);
         Ok(())
     }

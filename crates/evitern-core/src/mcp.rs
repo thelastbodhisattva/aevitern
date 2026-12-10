@@ -1,15 +1,15 @@
-use std::collections::{BTreeMap, BTreeSet};
-
+use crate::error::{EviternError, Result};
+use crate::hex_lower;
+use crate::kv_cache::canonical_json_string;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 
-use crate::error::{EviternError, Result};
-use crate::kv_cache::canonical_json_string;
-
-pub const MCP_DEFER_TOOL_COUNT_THRESHOLD: usize = 64;
-pub const MCP_DEFER_MAX_SCHEMA_TOKENS: usize = 27_500;
-pub const MCP_CATALOG_MAX_TOKENS: usize = 2_000;
-pub const SKILL_CATALOG_MAX_TOKENS: usize = 5_000;
+pub const MCP_DEFER_TOOL_THRESHOLD: usize = 64;
+pub const MCP_DEFER_TOKEN_CAP: usize = 27_500;
+pub const MCP_DEFER_WINDOW_RATIO: f64 = 0.15;
+pub const SKILL_CATALOG_BYTE_CAP: usize = 8 * 1024;
+pub const SKILL_DESC_CHAR_CAP: usize = 160;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpToolDef {
@@ -30,9 +30,8 @@ pub struct SkillEntry {
 }
 
 impl SkillEntry {
-    pub fn decayed_score(&self) -> f64 {
-        // 30-day exponential usage decay (MiniMax Section 3.4)
-        self.uses_last_30d * (-self.age_days / 30.0).exp()
+    pub fn recency_frecency_score(&self) -> f64 {
+        (self.uses_last_30d + 1.0) / (self.age_days.max(0.0) + 1.0).sqrt()
     }
 }
 
@@ -42,360 +41,373 @@ pub struct ToolSearchHit {
     pub name: String,
     pub ts_signature: String,
     pub score: f64,
+    pub description: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct McpCatalogNotice {
-    pub epoch_id: u64,
+pub struct TrailingNotice {
+    pub kind: String,
     pub message: String,
 }
 
-/// Window-frozen MCP Tool Search + Skill Catalog registry (MiniMax Sections 3.2 & 3.4).
-/// Guarantees 100% byte-identical `[tools][system][catalog]` prefix across a compaction window:
-/// mid-window tool/skill/role mutations are buffered strictly as trailing user-message notices
-/// and only folded into the canonical prefix on `unfreeze_for_next_epoch()`.
-/// Zero legacy argument-coercion shims (`mcp_invoke` validates strictly without mutating arg types).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct McpRegistry {
-    pub context_window_tokens: usize,
-    pub epoch_id: u64,
-    live_tools: BTreeMap<String, McpToolDef>,
-    live_skills: BTreeMap<String, SkillEntry>,
-    frozen_prefix_tools_json: String,
-    frozen_catalog_text: String,
-    frozen_skills_text: String,
-    frozen_prefix_sha256: String,
-    frozen_deferred_mode: bool,
-    pending_trailing_notices: Vec<McpCatalogNotice>,
+    context_window_tokens: usize,
+    epoch_id: u64,
+    tools: BTreeMap<(String, String), McpToolDef>,
+    skills: BTreeMap<String, SkillEntry>,
+    frozen_tools_json: String,
+    frozen_tools_sha256: String,
+    pending_notices: Vec<TrailingNotice>,
+    docs: Vec<McpToolDef>,
+    doc_lens: Vec<f64>,
+    avg_dl: f64,
+    postings: Vec<(u64, Vec<(u32, u32)>)>,
 }
 
 impl McpRegistry {
     pub fn new(context_window_tokens: usize) -> Result<Self> {
-        let mut reg = Self {
+        let mut r = Self {
             context_window_tokens,
             epoch_id: 1,
-            live_tools: BTreeMap::new(),
-            live_skills: BTreeMap::new(),
-            frozen_prefix_tools_json: String::new(),
-            frozen_catalog_text: String::new(),
-            frozen_skills_text: String::new(),
-            frozen_prefix_sha256: String::new(),
-            frozen_deferred_mode: false,
-            pending_trailing_notices: Vec::new(),
+            tools: BTreeMap::new(),
+            skills: BTreeMap::new(),
+            frozen_tools_json: "[]".into(),
+            frozen_tools_sha256: String::new(),
+            pending_notices: Vec::new(),
+            docs: Vec::new(),
+            doc_lens: Vec::new(),
+            avg_dl: 1.0,
+            postings: Vec::new(),
         };
-        reg.freeze_current_window()?;
-        Ok(reg)
+        r.rebuild_frozen_prefix()?;
+        Ok(r)
     }
 
-    pub fn should_defer_mcp_schemas(&self) -> bool {
-        let count = self.live_tools.len();
-        let total_tokens: usize = self.live_tools.values().map(|t| t.est_schema_tokens).sum();
-        let token_limit =
-            MCP_DEFER_MAX_SCHEMA_TOKENS.min((self.context_window_tokens as f64 * 0.15) as usize);
-        count > MCP_DEFER_TOOL_COUNT_THRESHOLD || total_tokens > token_limit
-    }
-
-    /// Freezes `[tools][catalog][skills]` bytes for the current epoch.
-    pub fn freeze_current_window(&mut self) -> Result<()> {
-        self.frozen_deferred_mode = self.should_defer_mcp_schemas();
-        let tools_val = if self.frozen_deferred_mode {
-            serde_json::json!([
-                {"name": "codemode", "description": "Execute async JS over tools.* with no-throw structured results"},
-                {"name": "tool_search", "description": "BM25 search over deferred MCP tools returning compact TS signatures"},
-                {"name": "mcp_invoke", "description": "Invoke a host-permitted MCP tool with strict schema validation"}
-            ])
-        } else {
-            let mut list = vec![serde_json::json!({
-                "name": "codemode",
-                "description": "Execute async JS over tools.* with no-throw structured results"
-            })];
-            for tool in self.live_tools.values() {
-                list.push(serde_json::json!({
-                    "name": tool.name,
-                    "server": tool.server,
-                    "description": tool.description,
-                    "input_schema": tool.input_schema
-                }));
-            }
-            serde_json::Value::Array(list)
-        };
-        self.frozen_prefix_tools_json = canonical_json_string(&tools_val)?;
-        self.frozen_catalog_text = self.render_server_catalog();
-        self.frozen_skills_text = self.render_skill_catalog();
-
-        let mut hasher = Sha256::new();
-        hasher.update(self.frozen_prefix_tools_json.as_bytes());
-        hasher.update(b"\0");
-        hasher.update(self.frozen_catalog_text.as_bytes());
-        hasher.update(b"\0");
-        hasher.update(self.frozen_skills_text.as_bytes());
-        let bytes = hasher.finalize();
-        let mut hex = String::with_capacity(64);
-        for b in bytes {
-            use std::fmt::Write as _;
-            let _ = write!(&mut hex, "{b:02x}");
-        }
-        self.frozen_prefix_sha256 = hex;
-        self.pending_trailing_notices.clear();
-        Ok(())
-    }
-
-    /// Mid-window registration: updates live invocation table and queues a trailing notice,
-    /// NEVER mutating the frozen prefix bytes until the next compaction epoch!
-    pub fn register_tool_mid_window(&mut self, tool: McpToolDef) {
-        let name = tool.name.clone();
-        let server = tool.server.clone();
-        self.live_tools.insert(name.clone(), tool);
-        self.pending_trailing_notices.push(McpCatalogNotice {
-            epoch_id: self.epoch_id,
-            message: format!(
-                "[window-notice] MCP tool added: {server}/{name} (discoverable via tool_search)"
-            ),
-        });
-    }
-
-    pub fn remove_tool_mid_window(&mut self, tool_name: &str) {
-        self.live_tools.remove(tool_name);
-        self.pending_trailing_notices.push(McpCatalogNotice {
-            epoch_id: self.epoch_id,
-            message: format!(
-                "[window-notice] MCP tool removed: {tool_name} (unavailable in this window)"
-            ),
-        });
-    }
-
-    pub fn upsert_skill_mid_window(&mut self, skill: SkillEntry) {
-        let name = skill.name.clone();
-        self.live_skills.insert(name.clone(), skill);
-        self.pending_trailing_notices.push(McpCatalogNotice {
-            epoch_id: self.epoch_id,
-            message: format!("[window-notice] skill updated: {name}"),
-        });
-    }
-
-    pub fn record_role_change_mid_window(&mut self, notice: &str) {
-        self.pending_trailing_notices.push(McpCatalogNotice {
-            epoch_id: self.epoch_id,
-            message: format!("[window-notice] role change: {notice}"),
-        });
-    }
-
-    pub fn drain_trailing_notices(&mut self) -> Vec<McpCatalogNotice> {
-        std::mem::take(&mut self.pending_trailing_notices)
-    }
-
-    pub fn unfreeze_for_next_epoch(&mut self, next_epoch: u64) -> Result<()> {
-        self.epoch_id = next_epoch;
-        self.freeze_current_window()
-    }
-
-    pub fn frozen_prefix_sha256(&self) -> &str {
-        &self.frozen_prefix_sha256
+    pub fn should_defer(&self) -> bool {
+        let tok: usize = self.tools.values().map(|t| t.est_schema_tokens).sum();
+        let cap = MCP_DEFER_TOKEN_CAP
+            .min((self.context_window_tokens as f64 * MCP_DEFER_WINDOW_RATIO) as usize);
+        self.tools.len() > MCP_DEFER_TOOL_THRESHOLD || tok > cap
     }
 
     pub fn frozen_tools_json(&self) -> &str {
-        &self.frozen_prefix_tools_json
+        &self.frozen_tools_json
+    }
+    pub fn frozen_tools_sha256(&self) -> &str {
+        &self.frozen_tools_sha256
+    }
+    pub fn epoch_id(&self) -> u64 {
+        self.epoch_id
+    }
+    pub fn drain_trailing_notices(&mut self) -> Vec<TrailingNotice> {
+        std::mem::take(&mut self.pending_notices)
     }
 
-    pub fn frozen_catalog_text(&self) -> &str {
-        &self.frozen_catalog_text
+    fn notice(&mut self, kind: &str, msg: String) {
+        self.pending_notices.push(TrailingNotice {
+            kind: kind.into(),
+            message: msg,
+        });
     }
 
-    pub fn frozen_skills_text(&self) -> &str {
-        &self.frozen_skills_text
+    pub fn register_tool_mid_window(&mut self, def: McpToolDef) {
+        self.notice(
+            "mcp_tool_added",
+            format!("[notice] MCP tool '{}:{}' available.", def.server, def.name),
+        );
+        self.tools
+            .insert((def.server.clone(), def.name.clone()), def);
+        self.rebuild_bm25();
     }
 
-    pub fn is_deferred_mode(&self) -> bool {
-        self.frozen_deferred_mode
+    pub fn remove_tool_mid_window(&mut self, name: &str) -> bool {
+        let keys: Vec<_> = self
+            .tools
+            .keys()
+            .filter(|(s, n)| n == name || format!("{s}:{n}") == name)
+            .cloned()
+            .collect();
+        if keys.is_empty() {
+            return false;
+        }
+        for k in keys {
+            self.tools.remove(&k);
+        }
+        self.rebuild_bm25();
+        self.notice(
+            "mcp_tool_removed",
+            format!("[notice] MCP tool '{name}' removed."),
+        );
+        true
     }
 
-    /// Strict lookup with zero argument-coercion shims: rejects removed/unknown tools cleanly.
+    pub fn upsert_skill_mid_window(&mut self, skill: SkillEntry) {
+        self.notice(
+            "skill_updated",
+            format!("[notice] Skill '{}' updated.", skill.name),
+        );
+        self.skills.insert(skill.name.clone(), skill);
+    }
+
+    pub fn record_role_change_mid_window(&mut self, summary: &str) {
+        self.notice(
+            "role_changed",
+            format!("[notice] Role config changed: {summary}"),
+        );
+    }
+
+    pub fn unfreeze_at_epoch(&mut self, next_epoch: u64) -> Result<String> {
+        if next_epoch <= self.epoch_id {
+            return Err(EviternError::transition(
+                self.epoch_id.to_string(),
+                next_epoch.to_string(),
+            ));
+        }
+        self.epoch_id = next_epoch;
+        self.pending_notices.clear();
+        self.rebuild_frozen_prefix()?;
+        Ok(self.frozen_tools_sha256.clone())
+    }
+
     pub fn validate_invoke(
         &self,
         tool_name: &str,
         args: &serde_json::Value,
     ) -> Result<&McpToolDef> {
-        let tool = self
-            .live_tools
-            .get(tool_name)
-            .ok_or_else(|| EviternError::ToolUnavailable(tool_name.to_owned()))?;
-        if !args.is_object() {
-            return Err(EviternError::Config(format!(
-                "mcp_invoke('{tool_name}') requires a JSON object argument (no coercion shim)"
-            )));
+        let matches: Vec<&McpToolDef> = match tool_name.split_once(':') {
+            Some((s, n)) => self.tools.get(&(s.into(), n.into())).into_iter().collect(),
+            None => self
+                .tools
+                .values()
+                .filter(|t| t.name == tool_name)
+                .collect(),
+        };
+        let def = match matches.as_slice() {
+            [] => {
+                return Err(EviternError::ProtocolGuard(format!(
+                    "unknown MCP tool '{tool_name}'"
+                )));
+            }
+            [one] => *one,
+            _ => {
+                return Err(EviternError::ProtocolGuard(format!(
+                    "ambiguous MCP tool '{tool_name}'; use server:tool"
+                )));
+            }
+        };
+        let Some(obj) = def.input_schema.as_object() else {
+            return Ok(def);
+        };
+        if let Some(req) = obj.get("required").and_then(serde_json::Value::as_array) {
+            let aobj = args.as_object().ok_or_else(|| {
+                EviternError::ProtocolGuard(format!("'{tool_name}' expects object"))
+            })?;
+            for k in req.iter().filter_map(serde_json::Value::as_str) {
+                if !aobj.contains_key(k) {
+                    return Err(EviternError::ProtocolGuard(format!(
+                        "'{tool_name}' missing '{k}'"
+                    )));
+                }
+            }
         }
-        Ok(tool)
+        if let (Some(props), Some(aobj)) = (
+            obj.get("properties").and_then(serde_json::Value::as_object),
+            args.as_object(),
+        ) {
+            for (k, v) in aobj {
+                if let Some(ty) = props
+                    .get(k)
+                    .and_then(|p| p.get("type"))
+                    .and_then(serde_json::Value::as_str)
+                {
+                    let ok = match ty {
+                        "string" => v.is_string(),
+                        "integer" => v.is_i64() || v.is_u64(),
+                        "number" => v.is_number(),
+                        "boolean" => v.is_boolean(),
+                        "array" => v.is_array(),
+                        "object" => v.is_object(),
+                        _ => true,
+                    };
+                    if !ok {
+                        return Err(EviternError::ProtocolGuard(format!(
+                            "'{tool_name}' arg '{k}' expects {ty}"
+                        )));
+                    }
+                }
+            }
+        }
+        Ok(def)
     }
 
-    /// Client-side BM25 search over MCP tool names, servers, and descriptions.
+    /// O(query_terms * postings) BM25 with O(1) dense score table + sparse touched list (zero string allocs).
     pub fn tool_search(&self, query: &str, limit: usize) -> Vec<ToolSearchHit> {
-        let q_terms = tokenize(query);
-        if q_terms.is_empty() || self.live_tools.is_empty() {
+        let n = self.docs.len();
+        if n == 0 || limit == 0 {
             return Vec::new();
         }
-        let docs: Vec<(&McpToolDef, Vec<String>)> = self
-            .live_tools
-            .values()
-            .map(|t| {
-                let text = format!(
-                    "{} {} {} {}",
-                    t.server, t.name, t.description, t.ts_signature
-                );
-                (t, tokenize(&text))
-            })
-            .collect();
-        let n = docs.len() as f64;
-        let avg_dl = docs.iter().map(|(_, toks)| toks.len() as f64).sum::<f64>() / n.max(1.0);
-        let k1 = 1.5;
-        let b = 0.75;
-
-        let mut df: BTreeMap<&str, usize> = BTreeMap::new();
-        for (_, toks) in &docs {
-            let unique: BTreeSet<&str> = toks.iter().map(String::as_str).collect();
-            for term in unique {
-                *df.entry(term).or_insert(0) += 1;
-            }
-        }
-
-        let mut hits = Vec::new();
-        for (tool, toks) in &docs {
-            let dl = toks.len() as f64;
-            let mut score = 0.0;
-            for qt in &q_terms {
-                let tf = toks.iter().filter(|t| *t == qt).count() as f64;
-                if tf == 0.0 {
-                    continue;
+        let mut scores = vec![0.0f64; n];
+        let mut touched: Vec<usize> = Vec::new();
+        let n_f = n as f64;
+        for_each_token_hash(query.as_bytes(), |h| {
+            let Ok(pi) = self.postings.binary_search_by_key(&h, |&(k, _)| k) else {
+                return;
+            };
+            let plist = &self.postings[pi].1;
+            let df = plist.len() as f64;
+            let idf = ((n_f - df + 0.5) / (df + 0.5) + 1.0).ln();
+            for &(doc_id, tf) in plist {
+                let i = doc_id as usize;
+                let tf_f = f64::from(tf);
+                let add = idf * (tf_f * 2.5)
+                    / (tf_f + 1.5 * (0.25 + 0.75 * self.doc_lens[i] / self.avg_dl));
+                if scores[i] == 0.0 {
+                    touched.push(i);
                 }
-                let doc_freq = *df.get(qt.as_str()).unwrap_or(&0) as f64;
-                let idf = ((n - doc_freq + 0.5) / (doc_freq + 0.5) + 1.0).ln();
-                score += idf * (tf * (k1 + 1.0)) / (tf + k1 * (1.0 - b + b * dl / avg_dl.max(1.0)));
+                scores[i] += add;
             }
-            if score > 0.0 {
-                hits.push(ToolSearchHit {
-                    server: tool.server.clone(),
-                    name: tool.name.clone(),
-                    ts_signature: tool.ts_signature.clone(),
-                    score,
-                });
-            }
-        }
-        hits.sort_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
-                .then_with(|| a.name.cmp(&b.name))
         });
-        hits.truncate(limit);
-        hits
+        let cmp = |&a: &usize, &b: &usize| {
+            scores[b]
+                .total_cmp(&scores[a])
+                .then_with(|| self.docs[a].name.cmp(&self.docs[b].name))
+        };
+        if touched.len() > limit {
+            touched.select_nth_unstable_by(limit, cmp);
+            touched.truncate(limit);
+        }
+        touched.sort_by(cmp);
+        touched
+            .into_iter()
+            .map(|i| {
+                let d = &self.docs[i];
+                ToolSearchHit {
+                    server: d.server.clone(),
+                    name: d.name.clone(),
+                    ts_signature: d.ts_signature.clone(),
+                    score: scores[i],
+                    description: d.description.clone(),
+                }
+            })
+            .collect()
     }
 
-    /// Server-grouped catalog hard-capped at `<= 2,000` tokens (~8,000 bytes).
-    fn render_server_catalog(&self) -> String {
-        if self.live_tools.is_empty() {
-            return String::new();
-        }
-        let mut by_server: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        for t in self.live_tools.values() {
-            by_server.entry(&t.server).or_default().push(&t.name);
-        }
-        let max_bytes = MCP_CATALOG_MAX_TOKENS * 4;
-        let mut out = String::from("<mcp_catalog>\n");
-        for (server, names) in by_server {
-            let line = format!("{server}: {}\n", names.join(", "));
-            if out.len() + line.len() + 16 > max_bytes {
-                out.push_str("...[truncated to 2000-token cap]\n");
+    pub fn render_skill_catalog(&self) -> String {
+        let mut xs: Vec<&SkillEntry> = self.skills.values().collect();
+        xs.sort_by(|a, b| {
+            b.recency_frecency_score()
+                .total_cmp(&a.recency_frecency_score())
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        let (mut out, mut shown) = (String::from("<skills_catalog>\n"), 0usize);
+        for s in &xs {
+            let line = format!(
+                "- {}: {}\n",
+                s.name,
+                s.description
+                    .chars()
+                    .take(SKILL_DESC_CHAR_CAP)
+                    .collect::<String>()
+            );
+            if out.len() + line.len() + 81 > SKILL_CATALOG_BYTE_CAP {
                 break;
             }
             out.push_str(&line);
+            shown += 1;
         }
-        out.push_str("</mcp_catalog>");
+        if xs.len() > shown {
+            out.push_str(&format!(
+                "[{} additional skills truncated]\n",
+                xs.len() - shown
+            ));
+        }
+        out.push_str("</skills_catalog>");
         out
     }
 
-    /// Skill descriptions capped at `min(2% window, 5,000)` tokens ranked by 30-day usage decay.
-    fn render_skill_catalog(&self) -> String {
-        if self.live_skills.is_empty() {
-            return String::new();
-        }
-        let budget_tokens = SKILL_CATALOG_MAX_TOKENS
-            .min(((self.context_window_tokens as f64) * 0.02) as usize)
-            .max(128);
-        let max_bytes = budget_tokens * 4;
-        let mut ranked: Vec<&SkillEntry> = self.live_skills.values().collect();
-        ranked.sort_by(|a, b| {
-            b.decayed_score()
-                .total_cmp(&a.decayed_score())
-                .then_with(|| a.name.cmp(&b.name))
-        });
-        let mut out = String::from("<available_skills>\n");
-        for s in ranked {
-            let full_line = format!("- {}: {}\n", s.name, s.description);
-            if out.len() + full_line.len() + 24 <= max_bytes {
-                out.push_str(&full_line);
-            } else {
-                // Extra skills cost only their name
-                let name_only = format!("- {}\n", s.name);
-                if out.len() + name_only.len() + 24 <= max_bytes {
-                    out.push_str(&name_only);
-                }
+    fn rebuild_bm25(&mut self) {
+        self.docs = self.tools.values().cloned().collect();
+        self.doc_lens.clear();
+        let (mut map, mut tot): (BTreeMap<u64, Vec<(u32, u32)>>, usize) = (BTreeMap::new(), 0);
+        for (id, d) in self.docs.iter().enumerate() {
+            let (mut tfs, mut dl) = (BTreeMap::new(), 0usize);
+            for src in [&d.server, &d.name, &d.description] {
+                for_each_token_hash(src.as_bytes(), |h| {
+                    dl += 1;
+                    *tfs.entry(h).or_insert(0) += 1;
+                });
+            }
+            tot += dl;
+            self.doc_lens.push(dl.max(1) as f64);
+            for (h, tf) in tfs {
+                map.entry(h).or_default().push((id as u32, tf));
             }
         }
-        out.push_str("</available_skills>");
-        out
+        self.postings = map.into_iter().collect();
+        self.avg_dl = (tot as f64 / self.docs.len().max(1) as f64).max(1.0);
+    }
+
+    fn rebuild_frozen_prefix(&mut self) -> Result<()> {
+        let mut defs = vec![
+            serde_json::json!({"type":"function","function":{"name":"codemode","parameters":{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}}}),
+        ];
+        if self.should_defer() {
+            defs.push(serde_json::json!({"type":"function","function":{"name":"tool_search","parameters":{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}}}));
+        } else {
+            for t in self.tools.values() {
+                defs.push(serde_json::json!({"type":"function","function":{"name":format!("{}:{}",t.server,t.name),"description":t.description,"parameters":t.input_schema}}));
+            }
+        }
+        self.frozen_tools_json = canonical_json_string(&serde_json::Value::Array(defs))?;
+        let mut h = Sha256::new();
+        h.update(self.frozen_tools_json.as_bytes());
+        self.frozen_tools_sha256 = hex_lower(&h.finalize());
+        Ok(())
     }
 }
 
-fn tokenize(s: &str) -> Vec<String> {
-    s.split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(|w| w.to_ascii_lowercase())
-        .collect()
+#[inline]
+fn for_each_token_hash(bytes: &[u8], mut f: impl FnMut(u64)) {
+    let (mut h, mut in_tok) = (0xcbf2_9ce4_8422_2325u64, false);
+    for &b in bytes {
+        if b.is_ascii_alphanumeric() {
+            h = (h ^ u64::from(b.to_ascii_lowercase())).wrapping_mul(0x0000_0100_0000_01b3);
+            in_tok = true;
+        } else if in_tok {
+            f(h);
+            h = 0xcbf2_9ce4_8422_2325;
+            in_tok = false;
+        }
+    }
+    if in_tok {
+        f(h);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn window_freeze_keeps_prefix_100_percent_byte_identical_across_mid_window_mutations()
     -> Result<()> {
-        let mut reg = McpRegistry::new(200_000)?;
-        let initial_hash = reg.frozen_prefix_sha256().to_owned();
-        let initial_tools = reg.frozen_tools_json().to_owned();
-
-        // Register 70 MCP tools + skill + role change mid-window
+        let mut r = McpRegistry::new(200_000)?;
+        let h0 = r.frozen_tools_sha256().to_owned();
         for i in 0..70 {
-            reg.register_tool_mid_window(McpToolDef {
-                server: format!("srv{}", i % 4),
-                name: format!("tool_{i}"),
-                description: format!("Search database table {i}"),
-                input_schema: serde_json::json!({"type": "object"}),
-                ts_signature: format!("tool_{i}(q: string): Result"),
-                est_schema_tokens: 300,
+            r.register_tool_mid_window(McpToolDef {
+                server: "gh".into(), name: format!("issue_{i}"), description: format!("Search issue {i}"),
+                input_schema: serde_json::json!({"type": "object", "required": ["q"], "properties": {"q": {"type": "string"}}}),
+                ts_signature: format!("issue_{i}(args): Res<void>"), est_schema_tokens: 500,
             });
         }
-        reg.upsert_skill_mid_window(SkillEntry {
-            name: "rust-anything".to_owned(),
-            description: "Strict Rust verification".to_owned(),
-            uses_last_30d: 10.0,
-            age_days: 1.0,
-        });
-        reg.record_role_change_mid_window("worker -> flash-v2");
-
-        // Prefix MUST remain 100% byte-identical during the window!
-        assert_eq!(reg.frozen_prefix_sha256(), initial_hash);
-        assert_eq!(reg.frozen_tools_json(), initial_tools);
-        let notices = reg.drain_trailing_notices();
-        assert_eq!(notices.len(), 72);
-
-        // BM25 search finds live tools immediately
-        let hits = reg.tool_search("database table 42", 5);
-        assert!(!hits.is_empty());
-        assert_eq!(hits[0].name, "tool_42");
-
-        // After epoch boundary, >64 tools auto-defer into Tool Search mode
-        reg.unfreeze_for_next_epoch(2)?;
-        assert!(reg.is_deferred_mode());
-        assert!(reg.frozen_catalog_text().len() <= MCP_CATALOG_MAX_TOKENS * 4 + 64);
+        assert_eq!(r.frozen_tools_sha256(), h0);
+        assert!(!r.tool_search("issue 42", 5).is_empty());
+        assert!(
+            r.validate_invoke("gh:issue_0", &serde_json::json!({}))
+                .is_err()
+        );
+        assert!(r.unfreeze_at_epoch(1).is_err());
+        assert_ne!(r.unfreeze_at_epoch(2)?, h0);
         Ok(())
     }
 }

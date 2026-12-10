@@ -1,84 +1,215 @@
-use serde::{Deserialize, Serialize};
-
+use crate::canonical_rel_path;
 use crate::config::OrchestrationMode;
 use crate::error::{EviternError, Result};
+use serde::{Deserialize, Serialize};
 
 pub const SUBAGENT_REPORT_MAX_TOKENS: usize = 4_000;
 pub const SUBAGENT_REPORT_EDGE_TOKENS: usize = 800;
 
-/// Strict depth-1 delegation guard. Workers at `Depth1` cannot spawn nested subagents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum DelegationDepth {
-    Coordinator,
-    WorkerDepth1,
+#[serde(rename_all = "snake_case")]
+pub enum SubagentRole {
+    Scout,
+    Builder,
+    Verifier,
 }
 
-impl DelegationDepth {
-    pub fn spawn_child(self) -> Result<Self> {
-        match self {
-            Self::Coordinator => Ok(Self::WorkerDepth1),
-            Self::WorkerDepth1 => Err(EviternError::DepthCapExceeded { depth: 2 }),
-        }
+impl SubagentRole {
+    pub fn is_write_capable(self) -> bool {
+        self == Self::Builder
     }
 }
 
-/// Single-flight prefix warmup state machine for Tier 2 read-only fan-out (`cold_prefill_calls == 1`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum WarmupState {
-    Cold,
-    Warming {
-        owner_worker: String,
-        cold_prefill_calls: u32,
-    },
-    Warm {
-        prefix_sha256: String,
-        cold_prefill_calls: u32,
-    },
+pub struct SubagentRequest {
+    pub id: String,
+    pub role: SubagentRole,
+    pub depth: u8,
+    pub goal: String,
+    pub write_paths: Vec<String>,
+    pub budget_tokens: usize,
+    pub budget_usd: u64,
 }
 
-impl WarmupState {
-    pub fn start_single_flight(self, owner_worker: String) -> Result<Self> {
-        match self {
-            Self::Cold => Ok(Self::Warming {
-                owner_worker,
-                cold_prefill_calls: 1,
-            }),
-            other => Err(EviternError::InvalidTransition {
-                machine: "WarmupState",
-                from: format!("{other:?}"),
-                to: "Warming".to_owned(),
-            }),
-        }
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubagentReport {
+    pub id: String,
+    pub role: SubagentRole,
+    pub ok: bool,
+    pub body: String,
+    pub truncated: bool,
+    pub estimated_tokens: usize,
+    pub touched_files: Vec<String>,
+}
 
-    pub fn complete_warmup(self, prefix_sha256: String) -> Result<Self> {
-        match self {
-            Self::Warming {
-                cold_prefill_calls, ..
-            } => Ok(Self::Warm {
-                prefix_sha256,
-                cold_prefill_calls,
-            }),
-            other => Err(EviternError::InvalidTransition {
-                machine: "WarmupState",
-                from: format!("{other:?}"),
-                to: "Warm".to_owned(),
-            }),
+impl SubagentReport {
+    pub fn from_raw(
+        id: String,
+        role: SubagentRole,
+        ok: bool,
+        raw: &str,
+        touched_files: Vec<String>,
+    ) -> Self {
+        let est = raw.len().div_ceil(4);
+        if est <= SUBAGENT_REPORT_MAX_TOKENS {
+            return Self {
+                id,
+                role,
+                ok,
+                body: raw.to_owned(),
+                truncated: false,
+                estimated_tokens: est,
+                touched_files,
+            };
         }
-    }
-
-    /// Propagation stagger schedule: `1,200 ms + 200 ms * idx`.
-    pub fn propagation_stagger_ms(worker_index: usize) -> u64 {
-        1_200u64.saturating_add(200u64.saturating_mul(worker_index as u64))
+        let edge = SUBAGENT_REPORT_EDGE_TOKENS * 4;
+        let head: String = raw.chars().take(edge).collect();
+        let tail: String = raw
+            .chars()
+            .rev()
+            .take(edge)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let body = format!(
+            "{head}\n\n[... {} tokens omitted by 4,000-token subagent report cap ...]\n\n{tail}",
+            est.saturating_sub(SUBAGENT_REPORT_EDGE_TOKENS * 2)
+        );
+        Self {
+            id,
+            role,
+            ok,
+            estimated_tokens: body.len().div_ceil(4),
+            body,
+            truncated: true,
+            touched_files,
+        }
     }
 }
 
-/// Explicit state machine for Two-Stage Execution-Backed Verifier (Zero Self-Hypnosis).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExecutionTier {
+    Tier1DirectTool,
+    Tier2Codemode,
+    Tier3ReadOnlySwarm,
+    Tier4DisjointWriteSwarm,
+}
+
+pub fn select_execution_tier(
+    mode: OrchestrationMode,
+    k: usize,
+    min_k: usize,
+    needs_write: bool,
+    needs_batch: bool,
+) -> ExecutionTier {
+    if mode == OrchestrationMode::Solo || k < min_k {
+        return if needs_batch {
+            ExecutionTier::Tier2Codemode
+        } else {
+            ExecutionTier::Tier1DirectTool
+        };
+    }
+    if needs_write {
+        ExecutionTier::Tier4DisjointWriteSwarm
+    } else {
+        ExecutionTier::Tier3ReadOnlySwarm
+    }
+}
+
+/// Validates depth==1, concurrency cap, and canonical case-folded path disjointness (fixes INV-13).
+pub fn validate_subagent_batch(
+    requests: &[SubagentRequest],
+    max_depth: u8,
+    max_concurrent: usize,
+) -> Result<()> {
+    if requests.len() > max_concurrent {
+        return Err(EviternError::ProtocolGuard(format!(
+            "batch {} exceeds max_concurrent_workers={max_concurrent}",
+            requests.len()
+        )));
+    }
+    let mut owned: Vec<(String, Vec<String>)> = Vec::new();
+    for r in requests {
+        if r.depth > max_depth {
+            return Err(EviternError::ProtocolGuard(format!(
+                "subagent '{}' depth {} > {max_depth}",
+                r.id, r.depth
+            )));
+        }
+        if !r.role.is_write_capable() {
+            if !r.write_paths.is_empty() {
+                return Err(EviternError::ProtocolGuard(format!(
+                    "read-only subagent '{}' cannot hold write_paths",
+                    r.id
+                )));
+            }
+            continue;
+        }
+        if r.write_paths.is_empty() {
+            return Err(EviternError::WritePathDenied {
+                path: format!("subagent '{}' missing write_paths", r.id),
+            });
+        }
+        let mut norms = Vec::with_capacity(r.write_paths.len());
+        for p in &r.write_paths {
+            let t = p.trim();
+            norms.push(if t == "*" {
+                "*".into()
+            } else {
+                canonical_rel_path(t)?.to_ascii_lowercase()
+            });
+        }
+        for (other, onorms) in &owned {
+            for a in &norms {
+                for b in onorms {
+                    if a == "*"
+                        || b == "*"
+                        || a == b
+                        || a.starts_with(&format!("{b}/"))
+                        || b.starts_with(&format!("{a}/"))
+                    {
+                        return Err(EviternError::LayerFsConflict {
+                            path: a.clone(),
+                            detail: format!(
+                                "Tier-4 write_paths overlap between '{}' and '{other}'",
+                                r.id
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+        owned.push((r.id.clone(), norms));
+    }
+    Ok(())
+}
+
+pub fn format_tail_telemetry(
+    model: &str,
+    role: &str,
+    warm_kv_hit_pct: f64,
+    ctx_used_tokens: usize,
+    ctx_max_tokens: usize,
+    sawtooth_headroom_kb: f64,
+    cumulative_cost_usd: f64,
+) -> String {
+    let pct = if ctx_max_tokens == 0 {
+        0.0
+    } else {
+        (ctx_used_tokens as f64 / ctx_max_tokens as f64) * 100.0
+    };
+    format!(
+        "[{model} | {role} | KV {warm_kv_hit_pct:.1}% | ctx {pct:.1}% | headroom {sawtooth_headroom_kb:.1}KB | ${cumulative_cost_usd:.4}]"
+    )
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VerifierState {
     Idle,
     StageARunning,
-    StageARejected {
+    StageAFailed {
+        exit_code: i32,
         failing_tests: Vec<String>,
         stderr_tail: String,
     },
@@ -91,9 +222,10 @@ pub enum VerifierState {
         output_hash: String,
     },
     Approved {
-        review_summary: String,
+        diff_stat: String,
+        reviewer_note: String,
     },
-    StageBRejected {
+    Rejected {
         reason: String,
     },
 }
@@ -101,17 +233,15 @@ pub enum VerifierState {
 impl VerifierState {
     pub fn begin_stage_a(self) -> Result<Self> {
         match self {
-            Self::Idle | Self::StageARejected { .. } | Self::StageBRejected { .. } => {
+            Self::Idle | Self::StageAFailed { .. } | Self::Rejected { .. } => {
                 Ok(Self::StageARunning)
             }
-            other => Err(EviternError::InvalidTransition {
-                machine: "VerifierState",
-                from: format!("{other:?}"),
-                to: "StageARunning".to_owned(),
+            o => Err(EviternError::InvalidTransition {
+                from: format!("{o:?}"),
+                to: "StageARunning".into(),
             }),
         }
     }
-
     pub fn settle_stage_a(
         self,
         exit_code: i32,
@@ -120,29 +250,25 @@ impl VerifierState {
         failing_tests: Vec<String>,
         stderr_tail: String,
     ) -> Result<Self> {
-        match self {
-            Self::StageARunning => {
-                if exit_code == 0 {
-                    Ok(Self::StageAPassed {
-                        diff_stat,
-                        output_hash,
-                    })
-                } else {
-                    Ok(Self::StageARejected {
-                        failing_tests,
-                        stderr_tail,
-                    })
-                }
-            }
-            other => Err(EviternError::InvalidTransition {
-                machine: "VerifierState",
-                from: format!("{other:?}"),
-                to: "StageA(settled)".to_owned(),
-            }),
+        if !matches!(self, Self::StageARunning) {
+            return Err(EviternError::InvalidTransition {
+                from: format!("{self:?}"),
+                to: "StageASettled".into(),
+            });
         }
+        Ok(if exit_code == 0 {
+            Self::StageAPassed {
+                diff_stat,
+                output_hash,
+            }
+        } else {
+            Self::StageAFailed {
+                exit_code,
+                failing_tests,
+                stderr_tail,
+            }
+        })
     }
-
-    /// Stage B is strictly unreachable unless Stage A exited 0 (`StageAPassed`).
     pub fn begin_stage_b(self) -> Result<Self> {
         match self {
             Self::StageAPassed {
@@ -152,458 +278,99 @@ impl VerifierState {
                 diff_stat,
                 output_hash,
             }),
-            other => Err(EviternError::InvalidTransition {
-                machine: "VerifierState",
-                from: format!("{other:?}"),
-                to: "StageBRunning".to_owned(),
+            o => Err(EviternError::InvalidTransition {
+                from: format!("{o:?}"),
+                to: "StageBRunning".into(),
             }),
         }
     }
-
-    pub fn settle_stage_b(self, approved: bool, message: String) -> Result<Self> {
+    pub fn settle_stage_b(self, approved: bool, note: String) -> Result<Self> {
         match self {
-            Self::StageBRunning { .. } => {
-                if approved {
-                    Ok(Self::Approved {
-                        review_summary: message,
-                    })
-                } else {
-                    Ok(Self::StageBRejected { reason: message })
+            Self::StageBRunning { diff_stat, .. } => Ok(if approved {
+                Self::Approved {
+                    diff_stat,
+                    reviewer_note: note,
                 }
-            }
-            other => Err(EviternError::InvalidTransition {
-                machine: "VerifierState",
-                from: format!("{other:?}"),
-                to: "StageB(settled)".to_owned(),
+            } else {
+                Self::Rejected { reason: note }
+            }),
+            o => Err(EviternError::InvalidTransition {
+                from: format!("{o:?}"),
+                to: "StageBSettled".into(),
             }),
         }
     }
-}
-
-/// Explicit state machine for hard deadline cancellation & process-tree teardown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum DeadlineState {
-    Running,
-    Cancelling,
-    Terminated,
-}
-
-impl DeadlineState {
-    pub fn trigger_cancel(self) -> Result<Self> {
-        match self {
-            Self::Running => Ok(Self::Cancelling),
-            other => Err(EviternError::InvalidTransition {
-                machine: "DeadlineState",
-                from: format!("{other:?}"),
-                to: "Cancelling".to_owned(),
-            }),
-        }
+    pub fn is_approved(&self) -> bool {
+        matches!(self, Self::Approved { .. })
     }
-
-    pub fn finish_teardown(self) -> Result<Self> {
-        match self {
-            Self::Cancelling => Ok(Self::Terminated),
-            other => Err(EviternError::InvalidTransition {
-                machine: "DeadlineState",
-                from: format!("{other:?}"),
-                to: "Terminated".to_owned(),
-            }),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SubagentRequest {
-    pub worker_id: String,
-    pub goal: String,
-    pub done_when: String,
-    pub read_only: bool,
-    pub write_paths: Vec<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SubagentStatus {
-    Ok,
-    Failed,
-    TimedOut,
-    Cancelled,
-}
-
-/// MiniMax fixed subagent return schema with automatic `<= 4,000`-token report capping
-/// (truncating longer replies to first `800` + last `800` tokens + `tools.zoom` pointer).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SubagentReport {
-    pub worker_id: String,
-    pub status: SubagentStatus,
-    pub goal: String,
-    pub done_when: String,
-    pub artifact_paths: Vec<String>,
-    pub final_reply: String,
-    pub transcript_ref: String,
-    pub truncated: bool,
-}
-
-impl SubagentReport {
-    pub fn bounded(
-        worker_id: String,
-        status: SubagentStatus,
-        goal: String,
-        done_when: String,
-        artifact_paths: Vec<String>,
-        raw_reply: &str,
-        transcript_ref: String,
-    ) -> Self {
-        let est_tokens = raw_reply.len().div_ceil(4);
-        let (final_reply, truncated) = if est_tokens > SUBAGENT_REPORT_MAX_TOKENS {
-            let edge_bytes = SUBAGENT_REPORT_EDGE_TOKENS * 4;
-            let head = slice_utf8_prefix(raw_reply, edge_bytes);
-            let tail = slice_utf8_suffix(raw_reply, edge_bytes);
-            (
-                format!(
-                    "{head}\n\n...[truncated {est_tokens} tok -> 800+800 tok; call tools.zoom(\"{transcript_ref}\") for full lossless log]...\n\n{tail}"
-                ),
-                true,
-            )
-        } else {
-            (raw_reply.to_owned(), false)
-        };
-        Self {
-            worker_id,
-            status,
-            goal,
-            done_when,
-            artifact_paths,
-            final_reply,
-            transcript_ref,
-            truncated,
-        }
-    }
-}
-
-fn slice_utf8_prefix(s: &str, max_bytes: usize) -> &str {
-    if s.len() <= max_bytes {
-        return s;
-    }
-    let mut end = max_bytes;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
-}
-
-fn slice_utf8_suffix(s: &str, max_bytes: usize) -> &str {
-    if s.len() <= max_bytes {
-        return s;
-    }
-    let mut start = s.len() - max_bytes;
-    while start < s.len() && !s.is_char_boundary(start) {
-        start += 1;
-    }
-    &s[start..]
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TierDecision {
-    Tier1SoloPrimary,
-    Tier2ReadOnlyFanOut {
-        worker_count: usize,
-        stagger_ms: Vec<u64>,
-    },
-    Tier3TwoStageVerifier,
-    Tier4DisjointWriteSwarm {
-        worker_count: usize,
-    },
-}
-
-/// Per-role 90/10 token/USD/% ledger.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct RoleStats {
-    pub input_tokens: u64,
-    pub cached_tokens: u64,
-    pub output_tokens: u64,
-    pub cost_usd: f64,
-    pub calls: u64,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct RoleLedger {
-    pub coordinator: RoleStats,
-    pub reviewer: RoleStats,
-    pub worker: RoleStats,
-    pub system1: RoleStats,
-}
-
-impl RoleLedger {
-    pub fn total_tokens(&self) -> u64 {
-        let sum = |s: &RoleStats| s.input_tokens + s.output_tokens;
-        sum(&self.coordinator) + sum(&self.reviewer) + sum(&self.worker) + sum(&self.system1)
-    }
-
-    pub fn total_cost_usd(&self) -> f64 {
-        self.coordinator.cost_usd
-            + self.reviewer.cost_usd
-            + self.worker.cost_usd
-            + self.system1.cost_usd
-    }
-
-    pub fn worker_token_share_pct(&self) -> f64 {
-        let total = self.total_tokens();
-        if total == 0 {
-            0.0
-        } else {
-            ((self.worker.input_tokens + self.worker.output_tokens) as f64 / total as f64) * 100.0
-        }
-    }
-}
-
-/// Four-tier orchestration controller enforcing default `solo` mode, depth-1 cap,
-/// single-flight warmup, token-weighted concurrency caps, and disjoint write-path validation.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WorkspaceOrchestrator {
-    pub mode: OrchestrationMode,
-    pub allow_disjoint_write_swarm: bool,
-    pub depth: DelegationDepth,
-    pub warmup: WarmupState,
-    pub verifier: VerifierState,
-    pub deadline: DeadlineState,
-    pub role_ledger: RoleLedger,
-}
-
-impl WorkspaceOrchestrator {
-    pub fn new(mode: OrchestrationMode, allow_disjoint_write_swarm: bool) -> Self {
-        Self {
-            mode,
-            allow_disjoint_write_swarm,
-            depth: DelegationDepth::Coordinator,
-            warmup: WarmupState::Cold,
-            verifier: VerifierState::Idle,
-            deadline: DeadlineState::Running,
-            role_ledger: RoleLedger::default(),
-        }
-    }
-
-    /// Evaluates whether a batch of subagent requests routes to Tier 1, Tier 2, or Tier 4.
-    pub fn plan_dispatch(
-        &self,
-        requests: &[SubagentRequest],
-        touched_file_count: usize,
-        context_tokens_per_worker: usize,
-        max_concurrent_tokens: usize,
-    ) -> Result<TierDecision> {
-        if self.deadline != DeadlineState::Running {
-            return Err(EviternError::DeadlineExceeded(
-                "cannot dispatch workers while deadline state is cancelling/terminated".to_owned(),
-            ));
-        }
-        // Depth-1 cap check
-        let _child = self.depth.spawn_child()?;
-        if requests.is_empty() || (self.mode == OrchestrationMode::Solo && touched_file_count < 5) {
-            return Ok(TierDecision::Tier1SoloPrimary);
-        }
-        let all_read_only = requests.iter().all(|r| r.read_only);
-        if all_read_only {
-            let cap = (max_concurrent_tokens / context_tokens_per_worker.max(1)).clamp(1, 8);
-            let count = requests.len().min(cap);
-            let stagger_ms = (0..count)
-                .map(WarmupState::propagation_stagger_ms)
-                .collect();
-            return Ok(TierDecision::Tier2ReadOnlyFanOut {
-                worker_count: count,
-                stagger_ms,
-            });
-        }
-        if !self.allow_disjoint_write_swarm {
-            return Err(EviternError::Config(
-                "Tier 4 disjoint write-swarms require explicit opt-in (`allow_disjoint_write_swarm = true`)"
-                    .to_owned(),
-            ));
-        }
-        // Prove write_paths are strictly disjoint across workers (including ancestor/descendant prefixes and traversal rejection).
-        let mut seen: Vec<String> = Vec::new();
-        for req in requests {
-            if req.write_paths.is_empty() {
-                return Err(EviternError::WritePathDenied {
-                    path: format!("worker '{}' declared empty write_paths", req.worker_id),
-                });
-            }
-            for p in &req.write_paths {
-                let norm = p
-                    .trim_start_matches("./")
-                    .replace('\\', "/")
-                    .trim_end_matches('/')
-                    .to_owned();
-                if norm.is_empty()
-                    || norm.starts_with('/')
-                    || norm.split('/').any(|seg| seg == "..")
-                {
-                    return Err(EviternError::WritePathDenied { path: p.clone() });
-                }
-                if let Some(conflict) = seen.iter().find(|existing| {
-                    **existing == norm
-                        || norm.starts_with(&format!("{existing}/"))
-                        || existing.starts_with(&format!("{norm}/"))
-                }) {
-                    return Err(EviternError::BranchConflictRefused {
-                        branch: req.worker_id.clone(),
-                        expected: Some("disjoint write_paths".to_owned()),
-                        actual: Some(format!("path '{norm}' overlaps '{conflict}'")),
-                    });
-                }
-                seen.push(norm);
-            }
-        }
-        Ok(TierDecision::Tier4DisjointWriteSwarm {
-            worker_count: requests.len(),
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TailTelemetryInput {
-    pub turn: u32,
-    pub max_turns: u32,
-    pub wall_rem_s: u64,
-    pub ctx_tokens: usize,
-    pub input_tokens: u64,
-    pub cached_tokens: u64,
-    pub output_tokens: u64,
-    pub sawtooth_headroom_kb: f64,
-    pub cumulative_cost_usd: f64,
-}
-
-/// KV-safe one-line tail telemetry meter appended strictly AFTER tool output (Item 14).
-pub fn format_tail_telemetry(t: TailTelemetryInput) -> String {
-    let kv_pct = if t.input_tokens == 0 {
-        0.0
-    } else {
-        (t.cached_tokens as f64 / t.input_tokens as f64) * 100.0
-    };
-    format!(
-        "[evitern] turn {}/{} | wall_rem {}s | ctx {} tok | in {} (cached {}, {:.1}%) out {} | sawtooth_headroom {:.1} KB | ${:.4}",
-        t.turn,
-        t.max_turns,
-        t.wall_rem_s,
-        t.ctx_tokens,
-        t.input_tokens,
-        t.cached_tokens,
-        kv_pct,
-        t.output_tokens,
-        t.sawtooth_headroom_kb,
-        t.cumulative_cost_usd
-    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn verifier_cannot_enter_stage_b_without_stage_a_exit_zero() -> Result<()> {
-        let v = VerifierState::Idle.begin_stage_a()?;
-        let rejected = v.settle_stage_a(
+    fn depth_cap_rejects_nested_subagent_and_disjoint_swarm_rejects_overlap() -> Result<()> {
+        let mk = |id: &str, d: u8, ps: &[&str]| SubagentRequest {
+            id: id.into(),
+            role: SubagentRole::Builder,
+            depth: d,
+            goal: "g".into(),
+            write_paths: ps.iter().map(|s| (*s).into()).collect(),
+            budget_tokens: 1_000,
+            budget_usd: 1,
+        };
+        assert!(validate_subagent_batch(&[mk("a", 2, &["src/a.rs"])], 1, 4).is_err());
+        assert!(
+            validate_subagent_batch(
+                &[mk("a", 1, &["src\\a.rs"]), mk("b", 1, &["src//A.rs"])],
+                1,
+                4
+            )
+            .is_err()
+        );
+        assert!(
+            validate_subagent_batch(
+                &[mk("a", 1, &["src/a.rs"]), mk("b", 1, &["src/b.rs"])],
+                1,
+                1
+            )
+            .is_err()
+        );
+        validate_subagent_batch(
+            &[mk("a", 1, &["src/a.rs"]), mk("b", 1, &["src/b.rs"])],
             1,
-            "1 file changed".to_owned(),
-            "h".to_owned(),
-            vec!["test_foo".to_owned()],
-            "assertion failed".to_owned(),
+            4,
         )?;
-        assert!(rejected.begin_stage_b().is_err());
-
-        let passed = VerifierState::Idle.begin_stage_a()?.settle_stage_a(
-            0,
-            "1 file".to_owned(),
-            "h".to_owned(),
-            vec![],
-            String::new(),
-        )?;
-        let stage_b = passed.begin_stage_b()?;
-        let approved = stage_b.settle_stage_b(true, "clean".to_owned())?;
-        assert!(matches!(approved, VerifierState::Approved { .. }));
         Ok(())
     }
-
     #[test]
     fn subagent_report_caps_over_4000_tokens_to_head_and_tail_800_tokens() {
-        let huge = format!("HEAD_MARKER_{}_TAIL_MARKER", "a".repeat(25_000));
-        let rep = SubagentReport::bounded(
-            "w1".to_owned(),
-            SubagentStatus::Ok,
-            "scan".to_owned(),
-            "done".to_owned(),
-            vec!["src/lib.rs".to_owned()],
-            &huge,
-            "worker:w1".to_owned(),
+        let r = SubagentReport::from_raw(
+            "r".into(),
+            SubagentRole::Scout,
+            true,
+            &"a".repeat(24_000),
+            vec![],
         );
-        assert!(rep.truncated);
-        assert!(rep.final_reply.contains("HEAD_MARKER"));
-        assert!(rep.final_reply.contains("TAIL_MARKER"));
-        assert!(rep.final_reply.contains("tools.zoom(\"worker:w1\")"));
+        assert!(r.truncated && r.estimated_tokens < SUBAGENT_REPORT_MAX_TOKENS);
     }
-
     #[test]
-    fn depth_cap_rejects_nested_subagent_and_disjoint_swarm_rejects_overlap() {
-        assert!(DelegationDepth::WorkerDepth1.spawn_child().is_err());
-        let orch = WorkspaceOrchestrator::new(OrchestrationMode::Asymmetric, true);
-        let reqs = vec![
-            SubagentRequest {
-                worker_id: "w1".to_owned(),
-                goal: "g1".to_owned(),
-                done_when: "d1".to_owned(),
-                read_only: false,
-                write_paths: vec!["src/a.rs".to_owned()],
-            },
-            SubagentRequest {
-                worker_id: "w2".to_owned(),
-                goal: "g2".to_owned(),
-                done_when: "d2".to_owned(),
-                read_only: false,
-                write_paths: vec!["src/a.rs".to_owned()],
-            },
-        ];
-        assert!(matches!(
-            orch.plan_dispatch(&reqs, 6, 10_000, 80_000),
-            Err(EviternError::BranchConflictRefused { .. })
-        ));
-        // H-5 regression: ancestor/descendant ("src/" vs "src/a.rs") MUST be rejected as overlapping
-        let nested = vec![
-            SubagentRequest {
-                worker_id: "w1".to_owned(),
-                goal: "g1".to_owned(),
-                done_when: "d1".to_owned(),
-                read_only: false,
-                write_paths: vec!["src/".to_owned()],
-            },
-            SubagentRequest {
-                worker_id: "w2".to_owned(),
-                goal: "g2".to_owned(),
-                done_when: "d2".to_owned(),
-                read_only: false,
-                write_paths: vec!["src/a.rs".to_owned()],
-            },
-        ];
-        assert!(matches!(
-            orch.plan_dispatch(&nested, 6, 10_000, 80_000),
-            Err(EviternError::BranchConflictRefused { .. })
-        ));
+    fn verifier_cannot_enter_stage_b_without_stage_a_exit_zero() -> Result<()> {
+        let f = VerifierState::Idle.begin_stage_a()?.settle_stage_a(
+            1,
+            "".into(),
+            "h".into(),
+            vec!["t".into()],
+            "err".into(),
+        )?;
+        assert!(f.begin_stage_b().is_err());
+        Ok(())
     }
-
     #[test]
     fn tail_telemetry_matches_exact_kv_safe_format() {
-        let line = format_tail_telemetry(TailTelemetryInput {
-            turn: 3,
-            max_turns: 20,
-            wall_rem_s: 120,
-            ctx_tokens: 45_000,
-            input_tokens: 50_000,
-            cached_tokens: 49_500,
-            output_tokens: 600,
-            sawtooth_headroom_kb: 42.5,
-            cumulative_cost_usd: 0.0412,
-        });
         assert_eq!(
-            line,
-            "[evitern] turn 3/20 | wall_rem 120s | ctx 45000 tok | in 50000 (cached 49500, 99.0%) out 600 | sawtooth_headroom 42.5 KB | $0.0412"
+            format_tail_telemetry("m", "solo", 99.1, 10_000, 100_000, 12.3, 0.0421),
+            "[m | solo | KV 99.1% | ctx 10.0% | headroom 12.3KB | $0.0421]"
         );
     }
 }

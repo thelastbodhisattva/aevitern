@@ -1,0 +1,90 @@
+[
+  {
+    "name": "scrubber_clean_64k",
+    "iters": 50,
+    "median_ns": 114889,
+    "p95_ns": 119934,
+    "allocs_per_op": 1.0,
+    "bytes_per_op": 67200.0
+  },
+  {
+    "name": "scrubber_dirty_64k",
+    "iters": 50,
+    "median_ns": 110313,
+    "p95_ns": 116212,
+    "allocs_per_op": 1.0,
+    "bytes_per_op": 67249.0
+  },
+  {
+    "name": "mcp_bm25_search_256",
+    "iters": 200,
+    "median_ns": 9443,
+    "p95_ns": 9622,
+    "allocs_per_op": 41.0,
+    "bytes_per_op": 8201.0
+  },
+  {
+    "name": "prefix_sha256_16k",
+    "iters": 500,
+    "median_ns": 82486,
+    "p95_ns": 87960,
+    "allocs_per_op": 1.0,
+    "bytes_per_op": 64.0
+  },
+  {
+    "name": "optchat_push_200_msgs",
+    "iters": 25,
+    "median_ns": 68442,
+    "p95_ns": 70825,
+    "allocs_per_op": 434.0,
+    "bytes_per_op": 84848.0
+  },
+  {
+    "name": "ledger_effect_inmem",
+    "iters": 300,
+    "median_ns": 12635,
+    "p95_ns": 14337,
+    "allocs_per_op": 22.0,
+    "bytes_per_op": 821.4733333333334
+  },
+  {
+    "name": "ledger_effect_disk_full_fsync",
+    "iters": 15,
+    "median_ns": 68282,
+    "p95_ns": 81985,
+    "allocs_per_op": 22.0,
+    "bytes_per_op": 825.0666666666667
+  },
+  {
+    "name": "cas_commit_32x4k_inmem",
+    "iters": 50,
+    "median_ns": 179947,
+    "p95_ns": 189336,
+    "allocs_per_op": 535.0,
+    "bytes_per_op": 32944.0
+  },
+  {
+    "name": "sse_frame_1000_events_baseline_drain",
+    "iters": 25,
+    "median_ns": 64476,
+    "p95_ns": 69921,
+    "allocs_per_op": 2.0,
+    "bytes_per_op": 192.0
+  },
+  {
+    "name": "ledger_append_transcript_inmem",
+    "iters": 300,
+    "median_ns": 3866,
+    "p95_ns": 4026,
+    "allocs_per_op": 6.0,
+    "bytes_per_op": 198.0
+  },
+  {
+    "name": "tui_frame_layout_120x40",
+    "iters": 200,
+    "median_ns": 146917,
+    "p95_ns": 153186,
+    "allocs_per_op": 5.0,
+    "bytes_per_op": 436.0
+  }
+]

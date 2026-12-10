@@ -1,10 +1,7 @@
-use serde::{Deserialize, Serialize};
-
 use crate::config::{ReasoningEffort, RoleBinding};
 use crate::error::{EviternError, Result};
+use serde::{Deserialize, Serialize};
 
-/// Wire-plane opaque/encrypted reasoning block strictly scoped to `(provider, model)`.
-/// Stripped automatically across model boundaries and NEVER included in OptChat `<chat>` views.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReasoningBlock {
     pub provider: String,
@@ -14,106 +11,94 @@ pub struct ReasoningBlock {
     pub redacted: bool,
 }
 
-impl ReasoningBlock {
-    pub fn same_model(&self, provider: &str, model: &str) -> bool {
-        self.provider == provider && self.model == model
-    }
-}
-
-/// Filters reasoning blocks strictly for wire pass-through: keeps blocks matching `(provider, model)`,
-/// strips all cross-model opaque/encrypted reasoning payloads.
 pub fn filter_reasoning_for_wire(
     blocks: &[ReasoningBlock],
-    target_provider: &str,
-    target_model: &str,
+    provider: &str,
+    model: &str,
 ) -> Vec<ReasoningBlock> {
     blocks
         .iter()
-        .filter(|b| b.same_model(target_provider, target_model))
+        .filter(|b| b.provider == provider && b.model == model)
         .cloned()
         .collect()
 }
 
-/// Provider protocol guard parameters computed deterministically before wire serialization.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderProtocolGuard {
+    pub temperature: Option<String>,
+    pub top_p: Option<String>,
     pub reasoning_effort: Option<ReasoningEffort>,
-    pub temperature: Option<f64>,
-    pub top_p: Option<f64>,
     pub max_completion_tokens: usize,
-    pub use_structured_step_fallback: bool,
 }
 
 impl ProviderProtocolGuard {
     pub fn build(
         role: &RoleBinding,
-        requested_temp: Option<f64>,
-        requested_top_p: Option<f64>,
+        temperature: Option<f64>,
+        top_p: Option<f64>,
         requested_max_tokens: usize,
         retry_bump: bool,
     ) -> Result<Self> {
-        let model_cap = role.max_output_tokens.unwrap_or(16_384);
-        let mut max_tokens = requested_max_tokens.min(model_cap);
-        if retry_bump {
-            // Cap completion auto-bump retries strictly at min(max_output_tokens, 16_384).
-            max_tokens = max_tokens.saturating_mul(2).min(model_cap.min(16_384));
-        }
-
-        // Never omit explicit reasoning_effort when omission defaults to `max`.
-        let effort = match role.effort {
-            Some(e) => Some(e),
-            None if role.omits_effort_defaults_max => Some(ReasoningEffort::Medium),
-            None if role.always_on_adaptive_thinking => Some(ReasoningEffort::High),
-            None => None,
-        };
-
-        // Never allow sampling params on models/gateways that forbid them.
-        let (temperature, top_p) = if role.forbids_sampling_params {
+        let (t, tp) = if role.forbids_sampling_params {
             (None, None)
         } else {
-            (requested_temp, requested_top_p)
+            (
+                temperature.map(|v| format!("{v:.4}")),
+                top_p.map(|v| format!("{v:.4}")),
+            )
         };
-
-        // Structured step fallback only for non-reasoning models (never duplicate native reasoning).
-        let use_structured_step_fallback = effort.is_none() && !role.always_on_adaptive_thinking;
-
+        let eff = if role.omits_effort_defaults_max {
+            Some(role.effort.unwrap_or(ReasoningEffort::Medium))
+        } else {
+            role.effort
+        };
+        let cap = role.max_output_tokens.unwrap_or(usize::MAX);
+        // Monotonic retry bump bounded by role.max_output_tokens (fixes INV-12)
+        let max_tok = if retry_bump {
+            requested_max_tokens
+                .saturating_mul(2)
+                .max(requested_max_tokens.saturating_add(4_096))
+                .min(cap.max(requested_max_tokens))
+        } else {
+            requested_max_tokens.min(cap).max(1)
+        };
         Ok(Self {
-            reasoning_effort: effort,
-            temperature,
-            top_p,
-            max_completion_tokens: max_tokens,
-            use_structured_step_fallback,
+            temperature: t,
+            top_p: tp,
+            reasoning_effort: eff,
+            max_completion_tokens: max_tok,
         })
     }
 
-    /// Guard check preventing accidental `thinking: disabled` or `reasoning_effort: none`
-    /// on always-on adaptive-thinking models.
     pub fn validate_wire_payload(role: &RoleBinding, payload: &serde_json::Value) -> Result<()> {
         if role.forbids_sampling_params
             && (payload.get("temperature").is_some() || payload.get("top_p").is_some())
         {
             return Err(EviternError::ProtocolGuard(format!(
-                "model '{}' forbids temperature/top_p on wire payload",
+                "model '{}' forbids sampling params",
                 role.model
             )));
         }
         if role.always_on_adaptive_thinking {
-            if let Some(eff) = payload.get("reasoning_effort").and_then(|v| v.as_str())
-                && eff.eq_ignore_ascii_case("none")
+            if payload
+                .get("reasoning_effort")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|e| e.eq_ignore_ascii_case("none"))
             {
                 return Err(EviternError::ProtocolGuard(format!(
-                    "model '{}' uses always-on adaptive thinking; reasoning_effort='none' is forbidden",
+                    "model '{}' forbids reasoning_effort='none'",
                     role.model
                 )));
             }
-            if let Some(thinking_type) = payload
-                .get("thinking")
-                .and_then(|v| v.get("type"))
-                .and_then(|v| v.as_str())
-                && thinking_type.eq_ignore_ascii_case("disabled")
+            if let Some(th) = payload.get("thinking")
+                && (th
+                    .get("type")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|t| t.eq_ignore_ascii_case("disabled"))
+                    || th.get("budget_tokens").and_then(serde_json::Value::as_u64) == Some(0))
             {
                 return Err(EviternError::ProtocolGuard(format!(
-                    "model '{}' uses always-on adaptive thinking; thinking.type='disabled' is forbidden",
+                    "model '{}' forbids disabled/zero thinking",
                     role.model
                 )));
             }
@@ -123,7 +108,7 @@ impl ProviderProtocolGuard {
             && payload.get("thinking").is_none()
         {
             return Err(EviternError::ProtocolGuard(format!(
-                "model '{}' defaults to max effort when omitted; explicit reasoning_effort is required",
+                "model '{}' requires explicit reasoning_effort",
                 role.model
             )));
         }
@@ -131,104 +116,82 @@ impl ProviderProtocolGuard {
     }
 }
 
-/// Display-plane `pi-thinking-steps` modes (strictly read-only, never mutates wire prefixes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+pub enum ThinkingRole {
+    Search,
+    Verify,
+    Write,
+    Decide,
+    Plan,
+}
+impl ThinkingRole {
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Search => "[?]",
+            Self::Verify => "[v]",
+            Self::Write => "[w]",
+            Self::Decide => "[!]",
+            Self::Plan => "[>]",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThinkingMode {
     Collapsed,
     Summary,
     Expanded,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ThinkingRole {
-    Inspect,
-    Plan,
-    Compare,
-    Verify,
-    Write,
-    Search,
-    Error,
-    Default,
-}
-
-impl ThinkingRole {
-    pub fn icon(self) -> &'static str {
-        match self {
-            Self::Inspect => "[inspect]",
-            Self::Plan => "[plan]",
-            Self::Compare => "[compare]",
-            Self::Verify => "[verify]",
-            Self::Write => "[write]",
-            Self::Search => "[search]",
-            Self::Error => "[error]",
-            Self::Default => "[step]",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DerivedThinkingStep {
-    pub step_index: usize,
+pub struct ThinkingStep {
     pub role: ThinkingRole,
     pub summary: String,
-    pub body: String,
-    pub redacted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThinkingViewState {
     WaitingForThinking,
     NoThinkingSupplied,
-    Steps(Vec<DerivedThinkingStep>),
+    Steps(Vec<ThinkingStep>),
 }
 
-/// Deterministic `pi-thinking-steps` parser: sanitizes ANSI/OSC/CSI/control bytes,
-/// strips leading filler phrases, classifies into the 8 semantic roles, and surfaces
-/// honest availability/redacted states.
-pub fn parse_thinking_steps(blocks: &[ReasoningBlock], stream_finished: bool) -> ThinkingViewState {
-    if blocks.is_empty() {
-        return if stream_finished {
+pub fn parse_thinking_steps(raw: Option<&str>, finished: bool) -> ThinkingViewState {
+    let Some(text) = raw else {
+        return if finished {
             ThinkingViewState::NoThinkingSupplied
         } else {
             ThinkingViewState::WaitingForThinking
         };
-    }
-    let mut steps = Vec::new();
-    for block in blocks {
-        if block.redacted {
-            steps.push(DerivedThinkingStep {
-                step_index: steps.len(),
-                role: ThinkingRole::Default,
-                summary: "Redacted reasoning block (provider hidden)".to_owned(),
-                body: String::new(),
-                redacted: true,
-            });
-            continue;
-        }
-        let Some(ref raw) = block.plaintext else {
-            continue;
-        };
-        let clean = sanitize_thinking_text(raw);
-        for chunk in split_steps(&clean) {
-            let trimmed = chunk.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let summary = summarize_step(trimmed);
-            let role = classify_role(&summary);
-            steps.push(DerivedThinkingStep {
-                step_index: steps.len(),
+    };
+    let clean = sanitize_terminal_text(text);
+    let steps: Vec<ThinkingStep> = clean
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .take(16)
+        .map(|l| {
+            let low = l.to_ascii_lowercase();
+            let role = if low.contains("search") || low.contains("read") || low.contains("inspect")
+            {
+                ThinkingRole::Search
+            } else if low.contains("test") || low.contains("verify") || low.contains("check") {
+                ThinkingRole::Verify
+            } else if low.contains("write") || low.contains("edit") || low.contains("patch") {
+                ThinkingRole::Write
+            } else if low.contains("decide") || low.contains("choose") || low.contains("reject") {
+                ThinkingRole::Decide
+            } else {
+                ThinkingRole::Plan
+            };
+            ThinkingStep {
                 role,
-                summary,
-                body: trimmed.to_owned(),
-                redacted: false,
-            });
-        }
-    }
+                summary: l.chars().take(120).collect(),
+            }
+        })
+        .collect();
     if steps.is_empty() {
-        if stream_finished {
+        if finished {
             ThinkingViewState::NoThinkingSupplied
         } else {
             ThinkingViewState::WaitingForThinking
@@ -238,219 +201,121 @@ pub fn parse_thinking_steps(blocks: &[ReasoningBlock], stream_finished: bool) ->
     }
 }
 
-/// Strips ANSI CSI/OSC escape sequences and C0/C1 control bytes (`\x00-\x1F`, `\x7F-\x9F` except `\n`/`\t`).
-pub fn sanitize_thinking_text(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
-    while let Some(c) = chars.next() {
+/// Strips CSI, OSC, 2-byte ESC, C1 (0x80..=0x9F), and raw control chars (fixes INV-12).
+pub fn sanitize_terminal_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut it = raw.chars().peekable();
+    while let Some(c) = it.next() {
         if c == '\x1b' {
-            if let Some(&next) = chars.peek() {
-                if next == '[' {
-                    let _ = chars.next();
-                    for ch in chars.by_ref() {
-                        if ('@'..='~').contains(&ch) {
+            match it.peek().copied() {
+                Some('[') => {
+                    it.next();
+                    for n in it.by_ref() {
+                        if ('@'..='~').contains(&n) {
                             break;
                         }
                     }
-                    continue;
-                } else if next == ']' {
-                    let _ = chars.next();
-                    while let Some(ch) = chars.next() {
-                        if ch == '\x07' || (ch == '\x1b' && chars.peek() == Some(&'\\')) {
-                            if ch == '\x1b' {
-                                let _ = chars.next();
-                            }
+                }
+                Some(']') => {
+                    it.next();
+                    while let Some(n) = it.next() {
+                        if n == '\x07'
+                            || (n == '\x1b' && it.peek() == Some(&'\\') && it.next().is_some())
+                        {
                             break;
                         }
                     }
-                    continue;
+                }
+                Some(_) => {
+                    it.next();
+                }
+                None => {}
+            }
+            continue;
+        }
+        if c == '\u{9b}' {
+            for n in it.by_ref() {
+                if ('@'..='~').contains(&n) {
+                    break;
                 }
             }
             continue;
         }
-        let code = c as u32;
-        if (code <= 0x1F && c != '\n' && c != '\t') || (0x7F..=0x9F).contains(&code) {
-            continue;
-        }
-        out.push(c);
-    }
-    out
-}
-
-fn split_steps(clean: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut current = String::new();
-    for line in clean.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            if !current.trim().is_empty() {
-                out.push(std::mem::take(&mut current));
+        if c == '\u{9d}' {
+            for n in it.by_ref() {
+                if n == '\x07' || n == '\u{9c}' {
+                    break;
+                }
             }
             continue;
         }
-        let is_bullet = trimmed.starts_with("- ")
-            || trimmed.starts_with("* ")
-            || trimmed
-                .split_once(". ")
-                .is_some_and(|(num, _)| !num.is_empty() && num.chars().all(|d| d.is_ascii_digit()));
-        if is_bullet && !current.trim().is_empty() {
-            out.push(std::mem::take(&mut current));
+        if c == '\n' || c == '\t' || (!c.is_control() && !('\u{80}'..='\u{9f}').contains(&c)) {
+            out.push(c);
         }
-        if !current.is_empty() {
-            current.push('\n');
-        }
-        current.push_str(trimmed);
-    }
-    if !current.trim().is_empty() {
-        out.push(current);
     }
     out
-}
-
-fn summarize_step(step: &str) -> String {
-    let first_line = step.lines().next().unwrap_or(step).trim();
-    let stripped_bullet = first_line
-        .trim_start_matches("- ")
-        .trim_start_matches("* ")
-        .trim_start_matches("# ")
-        .trim_start_matches("## ");
-    let fillers = ["I need to ", "Let me ", "First, ", "Next, ", "Now let's "];
-    let mut s = stripped_bullet;
-    for filler in fillers {
-        if let Some(rest) = s.strip_prefix(filler) {
-            s = rest;
-            break;
-        }
-    }
-    if s.len() > 100 {
-        let mut end = 100;
-        while end > 0 && !s.is_char_boundary(end) {
-            end -= 1;
-        }
-        format!("{}...", &s[..end])
-    } else {
-        s.to_owned()
-    }
-}
-
-fn classify_role(summary: &str) -> ThinkingRole {
-    let lower = summary.to_ascii_lowercase();
-    if lower.contains("error") || lower.contains("fail") || lower.contains("bug") {
-        ThinkingRole::Error
-    } else if lower.contains("verify") || lower.contains("test") || lower.contains("check") {
-        ThinkingRole::Verify
-    } else if lower.contains("search") || lower.contains("grep") || lower.contains("find") {
-        ThinkingRole::Search
-    } else if lower.contains("compare") || lower.contains("diff") || lower.contains("versus") {
-        ThinkingRole::Compare
-    } else if lower.contains("write") || lower.contains("edit") || lower.contains("patch") {
-        ThinkingRole::Write
-    } else if lower.contains("plan") || lower.contains("design") || lower.contains("architect") {
-        ThinkingRole::Plan
-    } else if lower.contains("read") || lower.contains("inspect") || lower.contains("look") {
-        ThinkingRole::Inspect
-    } else {
-        ThinkingRole::Default
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn cross_model_reasoning_is_stripped_and_same_model_preserved() {
-        let blocks = vec![
+        let blks = vec![
             ReasoningBlock {
-                provider: "subq".to_owned(),
-                model: "savant".to_owned(),
-                plaintext: Some("Inspect ledger".to_owned()),
-                opaque_signature: Some("sig-1".to_owned()),
+                provider: "a".into(),
+                model: "m1".into(),
+                plaintext: Some("ok".into()),
+                opaque_signature: Some("s1".into()),
                 redacted: false,
             },
             ReasoningBlock {
-                provider: "opencode".to_owned(),
-                model: "flash".to_owned(),
-                plaintext: None,
-                opaque_signature: Some("sig-2".to_owned()),
-                redacted: true,
+                provider: "b".into(),
+                model: "m2".into(),
+                plaintext: Some("no".into()),
+                opaque_signature: Some("s2".into()),
+                redacted: false,
             },
         ];
-        let kept = filter_reasoning_for_wire(&blocks, "subq", "savant");
+        let kept = filter_reasoning_for_wire(&blks, "a", "m1");
         assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].opaque_signature.as_deref(), Some("sig-1"));
+        assert_eq!(kept[0].opaque_signature.as_deref(), Some("s1"));
     }
-
     #[test]
     fn protocol_guard_rejects_disallowed_sampling_and_disabled_adaptive_thinking() -> Result<()> {
-        let role = RoleBinding {
-            provider: "p".to_owned(),
-            model: "adaptive-model".to_owned(),
-            effort: None,
-            context_window: Some(200_000),
-            max_output_tokens: Some(32_000),
-            input_cost_per_million: None,
-            cached_input_cost_per_million: None,
-            output_cost_per_million: None,
-            always_on_adaptive_thinking: true,
-            forbids_sampling_params: true,
-            omits_effort_defaults_max: true,
-        };
-        let guard = ProviderProtocolGuard::build(&role, Some(0.7), Some(0.9), 10_000, true)?;
-        assert!(guard.temperature.is_none());
-        assert!(guard.top_p.is_none());
-        assert_eq!(guard.max_completion_tokens, 16_384);
-        assert!(guard.reasoning_effort.is_some());
-        assert!(!guard.use_structured_step_fallback);
-
+        let mut r = RoleBinding::new("p".into(), "m".into(), None);
+        r.forbids_sampling_params = true;
+        r.always_on_adaptive_thinking = true;
+        r.omits_effort_defaults_max = true;
+        let g = ProviderProtocolGuard::build(&r, Some(0.7), Some(0.9), 20_000, true)?;
+        assert!(g.temperature.is_none() && g.max_completion_tokens >= 20_000);
         assert!(
             ProviderProtocolGuard::validate_wire_payload(
-                &role,
-                &serde_json::json!({"reasoning_effort": "none"})
+                &r,
+                &serde_json::json!({"temperature": 0.5})
             )
             .is_err()
         );
         assert!(
             ProviderProtocolGuard::validate_wire_payload(
-                &role,
-                &serde_json::json!({"temperature": 0.5})
+                &r,
+                &serde_json::json!({"thinking": {"type": "enabled", "budget_tokens": 0}})
             )
             .is_err()
         );
         Ok(())
     }
-
     #[test]
-    fn thinking_parser_sanitizes_ansi_and_surfaces_honest_states() -> Result<()> {
+    fn thinking_parser_sanitizes_ansi_and_surfaces_honest_states() {
         assert_eq!(
-            parse_thinking_steps(&[], false),
+            parse_thinking_steps(None, false),
             ThinkingViewState::WaitingForThinking
         );
         assert_eq!(
-            parse_thinking_steps(&[], true),
+            parse_thinking_steps(None, true),
             ThinkingViewState::NoThinkingSupplied
         );
-
-        let blocks = vec![ReasoningBlock {
-            provider: "p".to_owned(),
-            model: "m".to_owned(),
-            plaintext: Some(
-                "\x1b[31mLet me verify the WAL checksum\x1b[0m\n- Edit src/lib.rs".to_owned(),
-            ),
-            opaque_signature: None,
-            redacted: false,
-        }];
-        match parse_thinking_steps(&blocks, true) {
-            ThinkingViewState::Steps(steps) => {
-                assert_eq!(steps.len(), 2);
-                assert_eq!(steps[0].role, ThinkingRole::Verify);
-                assert!(!steps[0].summary.contains('\x1b'));
-                assert_eq!(steps[1].role, ThinkingRole::Write);
-                Ok(())
-            }
-            other => Err(EviternError::Runtime(format!(
-                "expected steps, got {other:?}"
-            ))),
-        }
+        let clean = sanitize_terminal_text("\x1b[31mred\x1b[0m \x1bcreset \u{9b}2Jclear");
+        assert_eq!(clean, "red reset clear");
     }
 }

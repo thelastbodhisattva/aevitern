@@ -1,0 +1,62 @@
+[
+  {
+    "spec": "DurableStepLedger.tla",
+    "passed": true,
+    "states_generated": 1754,
+    "distinct_states": 789
+  },
+  {
+    "spec": "DurableStepLedgerHardened.tla",
+    "passed": true,
+    "states_generated": 53062,
+    "distinct_states": 13569
+  },
+  {
+    "spec": "OptChatSawtoothCache.tla",
+    "passed": true,
+    "states_generated": 549,
+    "distinct_states": 240
+  },
+  {
+    "spec": "PathConfinementAndLayerFs.tla",
+    "passed": true,
+    "states_generated": 577,
+    "distinct_states": 128
+  },
+  {
+    "spec": "SnapshotDreamSwap.tla",
+    "passed": true,
+    "states_generated": 487,
+    "distinct_states": 282
+  },
+  {
+    "spec": "SseFramingAndProtocolGuard.tla",
+    "passed": true,
+    "states_generated": 60136,
+    "distinct_states": 13272
+  },
+  {
+    "spec": "StickyPoolGcd.tla",
+    "passed": true,
+    "states_generated": 2817,
+    "distinct_states": 924
+  },
+  {
+    "spec": "TwoStageVerifierAndRoles.tla",
+    "passed": true,
+    "states_generated": 136,
+    "distinct_states": 65
+  },
+  {
+    "spec": "WindowFreezeAndEpochSync.tla",
+    "passed": true,
+    "states_generated": 6812,
+    "distinct_states": 2352
+  },
+  {
+    "spec": "WorkspaceOrchestration.tla",
+    "passed": true,
+    "states_generated": 207,
+    "distinct_states": 103
+  }
+]

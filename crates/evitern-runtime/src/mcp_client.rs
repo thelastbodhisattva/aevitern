@@ -1,12 +1,14 @@
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 use evitern_core::{EviternError, McpRegistry, McpServerConfig, McpToolDef, Result};
 
-/// Minimal JSON-RPC 2.0 stdio MCP client (zero legacy argument-coercion shims).
+const RPC_TIMEOUT: Duration = Duration::from_secs(30);
+
 pub struct StdioMcpClient {
     server_name: String,
     allowed_tools: Vec<String>,
@@ -26,23 +28,23 @@ impl std::fmt::Debug for StdioMcpClient {
 
 impl StdioMcpClient {
     pub async fn connect(server_name: String, cfg: &McpServerConfig) -> Result<Self> {
-        let mut cmd = Command::new(&cfg.command);
-        cmd.args(&cfg.args)
+        let mut child = Command::new(&cfg.command)
+            .args(&cfg.args)
             .envs(&cfg.env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .kill_on_drop(true);
-        let mut child = cmd.spawn()?;
+            .kill_on_drop(true)
+            .spawn()?;
         let stdin = child
             .stdin
             .take()
-            .ok_or_else(|| EviternError::Runtime("mcp stdin pipe unavailable".to_owned()))?;
+            .ok_or_else(|| EviternError::Runtime("mcp stdin unavailable".into()))?;
         let stdout = child
             .stdout
             .take()
-            .ok_or_else(|| EviternError::Runtime("mcp stdout pipe unavailable".to_owned()))?;
-        let mut client = Self {
+            .ok_or_else(|| EviternError::Runtime("mcp stdout unavailable".into()))?;
+        let mut c = Self {
             server_name,
             allowed_tools: cfg.allowed_tools.clone(),
             child,
@@ -50,28 +52,19 @@ impl StdioMcpClient {
             stdout: BufReader::new(stdout),
             next_id: AtomicU64::new(1),
         };
-        let _ = client
-            .rpc(
-                "initialize",
-                serde_json::json!({
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": {},
-                    "clientInfo": {"name": "evitern", "version": "0.1.0"}
-                }),
-            )
-            .await?;
-        Ok(client)
+        let _ = c.rpc("initialize", serde_json::json!({"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "evitern", "version": "0.1.0"}})).await?;
+        Ok(c)
     }
 
-    pub async fn discover_into_registry(&mut self, registry: &mut McpRegistry) -> Result<usize> {
+    pub async fn discover_into_registry(&mut self, reg: &mut McpRegistry) -> Result<usize> {
         let res = self.rpc("tools/list", serde_json::json!({})).await?;
-        let tools = res
+        let mut added = 0usize;
+        for t in res
             .get("tools")
             .and_then(serde_json::Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let mut added = 0usize;
-        for t in tools {
+            .into_iter()
+            .flatten()
+        {
             let Some(name) = t.get("name").and_then(serde_json::Value::as_str) else {
                 continue;
             };
@@ -80,24 +73,22 @@ impl StdioMcpClient {
             {
                 continue;
             }
-            let desc = t
-                .get("description")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("")
-                .to_owned();
             let schema = t
                 .get("inputSchema")
                 .cloned()
                 .unwrap_or_else(|| serde_json::json!({"type": "object"}));
-            let schema_str = serde_json::to_string(&schema)?;
-            let ts_sig = format!("{name}(args: object): Res<unknown>");
-            registry.register_tool_mid_window(McpToolDef {
+            let est = serde_json::to_string(&schema)?.len().div_ceil(4);
+            reg.register_tool_mid_window(McpToolDef {
                 server: self.server_name.clone(),
-                name: name.to_owned(),
-                description: desc,
+                name: name.into(),
+                description: t
+                    .get("description")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .into(),
                 input_schema: schema,
-                ts_signature: ts_sig,
-                est_schema_tokens: schema_str.len().div_ceil(4),
+                ts_signature: format!("{name}(args: object): Res<unknown>"),
+                est_schema_tokens: est,
             });
             added += 1;
         }
@@ -106,53 +97,51 @@ impl StdioMcpClient {
 
     pub async fn invoke(
         &mut self,
-        registry: &McpRegistry,
+        reg: &McpRegistry,
         tool_name: &str,
         args: serde_json::Value,
     ) -> Result<serde_json::Value> {
-        let _ = registry.validate_invoke(tool_name, &args)?;
+        let _ = reg.validate_invoke(tool_name, &args)?;
         self.rpc(
             "tools/call",
-            serde_json::json!({
-                "name": tool_name,
-                "arguments": args
-            }),
+            serde_json::json!({"name": tool_name, "arguments": args}),
         )
         .await
     }
 
     async fn rpc(&mut self, method: &str, params: serde_json::Value) -> Result<serde_json::Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let msg = serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params
-        });
-        let mut line = serde_json::to_string(&msg)?;
+        let mut line = serde_json::to_string(
+            &serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+        )?;
         line.push('\n');
         self.stdin.write_all(line.as_bytes()).await?;
         self.stdin.flush().await?;
-
-        let mut resp_line = String::new();
-        let n = self.stdout.read_line(&mut resp_line).await?;
-        if n == 0 {
-            return Err(EviternError::Runtime(format!(
-                "MCP server '{}' closed stdout during '{method}'",
-                self.server_name
-            )));
-        }
-        let parsed: serde_json::Value = serde_json::from_str(&resp_line)?;
-        if let Some(err) = parsed.get("error") {
-            return Err(EviternError::Runtime(format!(
-                "MCP server '{}' error on '{method}': {err}",
-                self.server_name
-            )));
-        }
-        Ok(parsed
-            .get("result")
-            .cloned()
-            .unwrap_or(serde_json::Value::Null))
+        tokio::time::timeout(RPC_TIMEOUT, async {
+            let mut buf = String::new();
+            loop {
+                buf.clear();
+                if self.stdout.read_line(&mut buf).await? == 0 {
+                    return Err(EviternError::Runtime(format!(
+                        "MCP '{}' EOF during '{method}'",
+                        self.server_name
+                    )));
+                }
+                let p: serde_json::Value = serde_json::from_str(&buf)?;
+                if p.get("id").and_then(serde_json::Value::as_u64) != Some(id) {
+                    continue;
+                }
+                if let Some(e) = p.get("error") {
+                    return Err(EviternError::Runtime(format!(
+                        "MCP '{}' error: {e}",
+                        self.server_name
+                    )));
+                }
+                return Ok(p.get("result").cloned().unwrap_or(serde_json::Value::Null));
+            }
+        })
+        .await
+        .map_err(|_| EviternError::DeadlineExceeded(format!("MCP '{method}' timeout")))?
     }
 
     pub async fn close(mut self) {

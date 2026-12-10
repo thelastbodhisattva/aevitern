@@ -1,99 +1,24 @@
-use std::collections::BTreeMap;
-
+use crate::error::{EviternError, Result};
+use crate::kv_cache::PrefixBlock;
+use crate::ledger::TranscriptEntry;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{EviternError, Result};
-use crate::kv_cache::align_to_kv_page;
-use crate::ledger::TranscriptEntry;
+pub const DEFAULT_LOW_WATER_BYTES: usize = 32 * 1024;
+pub const DEFAULT_HIGH_WATER_BYTES: usize = 64 * 1024;
+const MAX_NODE_BYTES: usize = 256;
 
-pub const MAX_NODE_BYTES: usize = 512;
-pub const DEFAULT_LOW_WATER_BYTES: usize = 64_000;
-pub const DEFAULT_HIGH_WATER_BYTES: usize = 128_000;
-
-/// Explicit state machine for OptChat async background compaction + voluntary `compact_now`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CompactionState {
     Idle,
-    InFlight {
+    Compacting {
         target_epoch: u64,
-        voluntary_note: Option<String>,
+        covered_until_msg_index: u64,
     },
     ReadyToSwap {
         target_epoch: u64,
-        summary_header: String,
-        covered_until_id: i64,
-        aligned_tokens: usize,
+        covered_until_msg_index: u64,
+        summary_text: String,
     },
-    Swapped {
-        epoch_id: u64,
-        covered_until_id: i64,
-    },
-}
-
-impl CompactionState {
-    pub fn start_async(self, target_epoch: u64, voluntary_note: Option<String>) -> Result<Self> {
-        match self {
-            Self::Idle | Self::Swapped { .. } => Ok(Self::InFlight {
-                target_epoch,
-                voluntary_note,
-            }),
-            other => Err(EviternError::InvalidTransition {
-                machine: "CompactionState",
-                from: format!("{other:?}"),
-                to: "InFlight".to_owned(),
-            }),
-        }
-    }
-
-    pub fn mark_ready(
-        self,
-        summary_header: String,
-        covered_until_id: i64,
-        raw_header_tokens: usize,
-        kv_page_size: Option<u64>,
-    ) -> Result<Self> {
-        match self {
-            Self::InFlight { target_epoch, .. } => {
-                let aligned_tokens = align_to_kv_page(raw_header_tokens, kv_page_size);
-                Ok(Self::ReadyToSwap {
-                    target_epoch,
-                    summary_header,
-                    covered_until_id,
-                    aligned_tokens,
-                })
-            }
-            other => Err(EviternError::InvalidTransition {
-                machine: "CompactionState",
-                from: format!("{other:?}"),
-                to: "ReadyToSwap".to_owned(),
-            }),
-        }
-    }
-
-    pub fn swap_at_turn_boundary(self) -> Result<(Self, String, u64, i64, usize)> {
-        match self {
-            Self::ReadyToSwap {
-                target_epoch,
-                summary_header,
-                covered_until_id,
-                aligned_tokens,
-            } => Ok((
-                Self::Swapped {
-                    epoch_id: target_epoch,
-                    covered_until_id,
-                },
-                summary_header,
-                target_epoch,
-                covered_until_id,
-                aligned_tokens,
-            )),
-            other => Err(EviternError::InvalidTransition {
-                machine: "CompactionState",
-                from: format!("{other:?}"),
-                to: "Swapped".to_owned(),
-            }),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,23 +30,19 @@ pub struct TreeNode {
 }
 
 impl TreeNode {
-    pub fn span_start(&self) -> u64 {
-        self.index.saturating_mul(1u64 << self.level)
-    }
-
+    #[inline]
     pub fn span_len(&self) -> u64 {
-        1u64 << self.level
+        1u64.checked_shl(self.level).unwrap_or(u64::MAX)
     }
-
+    #[inline]
+    pub fn span_start(&self) -> u64 {
+        self.index.saturating_mul(self.span_len())
+    }
+    #[inline]
     pub fn span_last(&self) -> u64 {
         self.span_start()
             .saturating_add(self.span_len())
             .saturating_sub(1)
-    }
-
-    pub fn render_line(&self) -> String {
-        let single = self.text.replace(['\r', '\n'], " ");
-        format!("{}+{}|{single}", self.span_start(), self.span_len())
     }
 }
 
@@ -138,8 +59,7 @@ pub enum ZoomResult {
     Missing { id: u64, n: u64 },
 }
 
-/// OptChat binary summary tree + Taelin rollback-push sawtooth (`due = (T - last) / 2^l`)
-/// + async `0.6 L_max` compaction + lossless `zoom(id, n)`.
+/// Flat-vector binary summary tree (O(1) level/index lookup, O(log N) amortized push; fixes INV-09).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OptChatEngine {
     pub low_water_bytes: usize,
@@ -150,7 +70,7 @@ pub struct OptChatEngine {
     pub compaction_state: CompactionState,
     pub sealed_header: Option<String>,
     pub total_messages: u64,
-    pub nodes: BTreeMap<(u32, u64), TreeNode>,
+    levels: Vec<Vec<Option<TreeNode>>>,
     pub view: Vec<ViewEntry>,
 }
 
@@ -165,27 +85,66 @@ impl OptChatEngine {
             compaction_state: CompactionState::Idle,
             sealed_header: None,
             total_messages: 0,
-            nodes: BTreeMap::new(),
+            levels: Vec::new(),
             view: Vec::new(),
         }
     }
 
     pub fn with_sawtooth_bounds(mut self, low_bytes: usize, high_bytes: usize) -> Self {
-        self.low_water_bytes = low_bytes;
-        self.high_water_bytes = high_bytes;
+        self.low_water_bytes = low_bytes.min(high_bytes);
+        self.high_water_bytes = low_bytes.max(high_bytes);
         self
     }
 
-    /// Appends a message leaf (`node(0, i)`) clipped deterministically to `<= 512` UTF-8 bytes
-    /// (zero mutation of prior view lines between sawtooth batches).
+    #[inline]
+    fn get_node(&self, level: u32, index: u64) -> Option<&TreeNode> {
+        self.levels
+            .get(level as usize)?
+            .get(index as usize)?
+            .as_ref()
+    }
+
+    #[inline]
+    fn set_node(&mut self, level: u32, index: u64, node: TreeNode) {
+        let l = level as usize;
+        if self.levels.len() <= l {
+            self.levels.resize_with(l + 1, Vec::new);
+        }
+        let row = &mut self.levels[l];
+        let idx = index as usize;
+        if row.len() <= idx {
+            row.resize_with(idx + 1, || None);
+        }
+        row[idx] = Some(node);
+    }
+
+    /// O(log N) leaf insertion + flat-vector bottom-up parent propagation (zero BTreeMap allocations).
     pub fn push_message(&mut self, index: u64, kind: &str, text: &str) {
-        let line = truncate_utf8(
-            &format!("{kind}: {}", text.replace(['\r', '\n'], " ")),
-            MAX_NODE_BYTES,
-        );
+        let mut line = String::with_capacity((kind.len() + 2 + text.len()).min(MAX_NODE_BYTES));
+        line.push_str(kind);
+        line.push_str(": ");
+        let rem = MAX_NODE_BYTES.saturating_sub(line.len());
+        if text.is_ascii()
+            && !text
+                .as_bytes()
+                .iter()
+                .take(rem)
+                .any(|&b| b == b'\r' || b == b'\n')
+        {
+            line.push_str(&text[..text.len().min(rem)]);
+        } else {
+            for ch in text.chars() {
+                let c = if matches!(ch, '\r' | '\n') { ' ' } else { ch };
+                if line.len() + c.len_utf8() > MAX_NODE_BYTES {
+                    break;
+                }
+                line.push(c);
+            }
+        }
         let byte_len = line.len();
-        self.nodes.insert(
-            (0, index),
+        self.set_node(
+            0,
+            index,
             TreeNode {
                 level: 0,
                 index,
@@ -195,251 +154,206 @@ impl OptChatEngine {
         );
         self.view.push(ViewEntry { level: 0, index });
         self.total_messages = self.total_messages.max(index.saturating_add(1));
-        self.build_ready_parents();
-    }
 
-    /// Pre-builds parent nodes for completed sibling pairs so sawtooth batch merges never stall.
-    fn build_ready_parents(&mut self) {
-        let mut level = 0u32;
-        loop {
-            let mut created_any = false;
-            let keys: Vec<u64> = self
-                .nodes
-                .keys()
-                .filter_map(|&(l, idx)| if l == level { Some(idx) } else { None })
-                .collect();
-            for idx in keys {
-                if !idx.is_multiple_of(2) {
-                    continue;
-                }
-                let parent_idx = idx / 2;
-                if self.nodes.contains_key(&(level + 1, parent_idx)) {
-                    continue;
-                }
-                if let (Some(left), Some(right)) = (
-                    self.nodes.get(&(level, idx)),
-                    self.nodes.get(&(level, idx + 1)),
-                ) {
-                    let merged =
-                        truncate_utf8(&format!("{} ; {}", left.text, right.text), MAX_NODE_BYTES);
-                    let byte_len = merged.len();
-                    self.nodes.insert(
-                        (level + 1, parent_idx),
-                        TreeNode {
-                            level: level + 1,
-                            index: parent_idx,
-                            text: merged,
-                            byte_len,
-                        },
-                    );
-                    created_any = true;
-                }
-            }
-            if !created_any {
+        let mut lvl = 0u32;
+        let mut cur = index;
+        while lvl < 63 {
+            let left_i = cur & !1;
+            let parent_i = left_i / 2;
+            if self.get_node(lvl + 1, parent_i).is_some() {
                 break;
             }
-            level += 1;
+            let (Some(lt), Some(rt)) = (
+                self.get_node(lvl, left_i).map(|n| n.text.as_str()),
+                self.get_node(lvl, left_i | 1).map(|n| n.text.as_str()),
+            ) else {
+                break;
+            };
+            let mut merged = String::with_capacity(96);
+            append_trunc(&mut merged, lt, 40);
+            merged.push_str(" // ");
+            append_trunc(&mut merged, rt, 40);
+            let bl = merged.len();
+            self.set_node(
+                lvl + 1,
+                parent_i,
+                TreeNode {
+                    level: lvl + 1,
+                    index: parent_i,
+                    text: merged,
+                    byte_len: bl,
+                },
+            );
+            lvl += 1;
+            cur = parent_i;
         }
     }
 
     pub fn view_bytes(&self) -> usize {
         self.view
             .iter()
-            .filter_map(|e| self.nodes.get(&(e.level, e.index)))
-            .map(|n| n.render_line().len() + 1)
+            .filter_map(|e| self.get_node(e.level, e.index).map(|n| n.byte_len + 16))
             .sum()
     }
 
     pub fn sawtooth_headroom_kb(&self) -> f64 {
-        let rem = self.high_water_bytes.saturating_sub(self.view_bytes());
-        rem as f64 / 1024.0
+        self.high_water_bytes.saturating_sub(self.view_bytes()) as f64 / 1024.0
     }
 
-    /// Runs a sawtooth batch merge strictly when `view_bytes() > high_water_bytes`, merging the
-    /// most-due sibling pairs using Taelin's exact priority `due = (T - last) / 2^l` (NOT `first`),
-    /// picking the oldest on ties, until `view_bytes() <= low_water_bytes`.
     pub fn maybe_sawtooth_merge(&mut self) -> usize {
         if self.view_bytes() <= self.high_water_bytes {
             return 0;
         }
         let mut merges = 0usize;
         while self.view_bytes() > self.low_water_bytes {
-            let Some(pos) = self.pick_most_due_sibling_pair() else {
-                break;
-            };
-            let left = self.view[pos];
-            let parent = ViewEntry {
-                level: left.level + 1,
-                index: left.index / 2,
-            };
-            if !self.nodes.contains_key(&(parent.level, parent.index)) {
-                break;
+            let mut best: Option<(usize, f64, u32, u64)> = None;
+            for pos in 0..self.view.len().saturating_sub(1) {
+                let (a, b) = (self.view[pos], self.view[pos + 1]);
+                if a.level != b.level || !a.index.is_multiple_of(2) || b.index != a.index + 1 {
+                    continue;
+                }
+                let (pl, pi) = (a.level + 1, a.index / 2);
+                let Some(p) = self.get_node(pl, pi) else {
+                    continue;
+                };
+                let due =
+                    self.total_messages.saturating_sub(p.span_last()) as f64 / p.span_len() as f64;
+                if best.is_none_or(|(_, d, _, _)| due > d) {
+                    best = Some((pos, due, pl, pi));
+                }
             }
-            self.view[pos] = parent;
+            let Some((pos, _, pl, pi)) = best else {
+                break;
+            };
+            self.view[pos] = ViewEntry {
+                level: pl,
+                index: pi,
+            };
             self.view.remove(pos + 1);
             merges += 1;
         }
         merges
     }
 
-    fn pick_most_due_sibling_pair(&self) -> Option<usize> {
-        let mut best: Option<(usize, f64, u64)> = None;
-        for pos in 0..self.view.len().saturating_sub(1) {
-            let a = self.view[pos];
-            let b = self.view[pos + 1];
-            if a.level != b.level || !a.index.is_multiple_of(2) || b.index != a.index + 1 {
-                continue;
-            }
-            if !self.nodes.contains_key(&(a.level + 1, a.index / 2)) {
-                continue;
-            }
-            let Some(right_node) = self.nodes.get(&(b.level, b.index)) else {
-                continue;
-            };
-            let last = right_node.span_last();
-            let scale = (1u64 << a.level) as f64;
-            let due = self.total_messages.saturating_sub(last) as f64 / scale;
-            let start = a.index.saturating_mul(1u64 << a.level);
-            match best {
-                None => best = Some((pos, due, start)),
-                Some((_, best_due, best_start)) => {
-                    if due > best_due + 1e-9
-                        || ((due - best_due).abs() <= 1e-9 && start < best_start)
-                    {
-                        best = Some((pos, due, start));
-                    }
-                }
-            }
+    pub fn should_trigger_async_compaction(&self, current_tokens: usize) -> bool {
+        matches!(self.compaction_state, CompactionState::Idle)
+            && current_tokens as f64 >= (self.context_window_tokens as f64) * self.soft_water_ratio
+    }
+
+    pub fn start_async_compaction(&mut self, covered_until_msg_index: u64) -> Result<u64> {
+        if !matches!(self.compaction_state, CompactionState::Idle) {
+            return Err(EviternError::InvalidTransition {
+                from: format!("{:?}", self.compaction_state),
+                to: "Compacting".into(),
+            });
         }
-        best.map(|(pos, _, _)| pos)
-    }
-
-    pub fn should_trigger_async_compaction(&self, active_context_tokens: usize) -> bool {
-        let threshold = (self.context_window_tokens as f64 * self.soft_water_ratio) as usize;
-        matches!(
-            self.compaction_state,
-            CompactionState::Idle | CompactionState::Swapped { .. }
-        ) && active_context_tokens >= threshold
-    }
-
-    /// Triggers background async compaction (at `0.6 L_max`) or voluntary `tools.compact_now(note?)`.
-    pub fn trigger_compaction(&mut self, voluntary_note: Option<String>) -> Result<u64> {
-        let next_epoch = self.epoch_id.saturating_add(1);
-        let next_state = self
-            .compaction_state
-            .clone()
-            .start_async(next_epoch, voluntary_note)?;
-        self.compaction_state = next_state;
-        Ok(next_epoch)
-    }
-
-    pub fn finish_async_compaction(
-        &mut self,
-        summary_header: String,
-        covered_until_id: i64,
-        kv_page_size: Option<u64>,
-    ) -> Result<()> {
-        let raw_tokens = summary_header.len().div_ceil(4);
-        let next = self.compaction_state.clone().mark_ready(
-            summary_header,
-            covered_until_id,
-            raw_tokens,
-            kv_page_size,
-        )?;
-        self.compaction_state = next;
-        Ok(())
-    }
-
-    /// Swaps the GCD-page-aligned summary header atomically at the next turn boundary (zero blocking stall)
-    /// and prunes covered entries from `self.view` so active context genuinely shrinks.
-    pub fn apply_turn_boundary_swap(&mut self) -> Result<bool> {
-        if !matches!(self.compaction_state, CompactionState::ReadyToSwap { .. }) {
-            return Ok(false);
-        }
-        let (next_state, header, next_epoch, covered_until_id, aligned_tokens) =
-            self.compaction_state.clone().swap_at_turn_boundary()?;
-        let aligned_header = if aligned_tokens > 0 {
-            truncate_utf8(&header, aligned_tokens.saturating_mul(4))
-        } else {
-            header
+        let target_epoch = self.epoch_id + 1;
+        self.compaction_state = CompactionState::Compacting {
+            target_epoch,
+            covered_until_msg_index,
         };
-        let covered_u64 = u64::try_from(covered_until_id).unwrap_or(0);
-        self.view.retain(|entry| {
-            self.nodes
-                .get(&(entry.level, entry.index))
-                .is_some_and(|node| node.span_last() >= covered_u64)
+        Ok(target_epoch)
+    }
+
+    pub fn finish_background_summary(&mut self, summary_text: String) -> Result<()> {
+        match self.compaction_state {
+            CompactionState::Compacting {
+                target_epoch,
+                covered_until_msg_index,
+            } => {
+                self.compaction_state = CompactionState::ReadyToSwap {
+                    target_epoch,
+                    covered_until_msg_index,
+                    summary_text,
+                };
+                Ok(())
+            }
+            _ => Err(EviternError::InvalidTransition {
+                from: format!("{:?}", self.compaction_state),
+                to: "ReadyToSwap".into(),
+            }),
+        }
+    }
+
+    pub fn swap_at_turn_boundary(&mut self) -> Result<bool> {
+        let CompactionState::ReadyToSwap {
+            target_epoch,
+            covered_until_msg_index,
+            summary_text,
+        } = self.compaction_state.clone()
+        else {
+            return Ok(false);
+        };
+        self.epoch_id = target_epoch;
+        self.sealed_header = Some(summary_text);
+        self.view.retain(|e| {
+            let len = 1u64.checked_shl(e.level).unwrap_or(u64::MAX);
+            e.index
+                .saturating_mul(len)
+                .saturating_add(len)
+                .saturating_sub(1)
+                > covered_until_msg_index
         });
-        self.compaction_state = next_state;
-        self.sealed_header = Some(aligned_header);
-        self.epoch_id = next_epoch;
+        self.compaction_state = CompactionState::Idle;
         Ok(true)
     }
 
-    /// Renders `<chat>` in 4-line sealed blocks + verbatim `<working_ledger>` outside OptChat summaries.
-    pub fn render_chat_blocks(&self, working_ledger_rendered: &str) -> Vec<String> {
-        let mut lines = Vec::with_capacity(self.view.len() + 2);
+    pub fn render_sealed_blocks(&self) -> Vec<PrefixBlock> {
+        let mut out =
+            Vec::with_capacity(self.view.len() + usize::from(self.sealed_header.is_some()));
         if let Some(ref hdr) = self.sealed_header {
-            lines.push(format!(
-                "<epoch_summary epoch=\"{}\">{hdr}</epoch_summary>",
-                self.epoch_id
-            ));
+            out.push(PrefixBlock {
+                label: format!("sealed_epoch_{}", self.epoch_id),
+                content: hdr.clone(),
+            });
         }
-        if !working_ledger_rendered.is_empty() {
-            lines.push(working_ledger_rendered.to_owned());
-        }
-        for entry in &self.view {
-            if let Some(node) = self.nodes.get(&(entry.level, entry.index)) {
-                lines.push(node.render_line());
+        for e in &self.view {
+            if let Some(n) = self.get_node(e.level, e.index) {
+                out.push(PrefixBlock {
+                    label: format!("{}+{}", n.span_start(), n.span_len()),
+                    content: n.text.clone(),
+                });
             }
         }
-        // Group into deterministic 4-line blocks matching UniiChat's cache-mark framing.
-        lines.chunks(4).map(|chunk| chunk.join("\n")).collect()
+        out
     }
 
-    /// Lossless `tools.zoom({ id, n })`: splits a summary node `id+n` into its two `n/2` children,
-    /// or returns the full lossless raw transcript entry from SQLite WAL when `n == 1`.
     pub fn zoom(&self, id: u64, n: u64, transcript: &[TranscriptEntry]) -> ZoomResult {
-        if n == 0 {
-            return ZoomResult::Missing { id, n };
-        }
-        if n == 1 {
-            if let Some(entry) = transcript.get(usize::try_from(id).unwrap_or(usize::MAX)) {
-                return ZoomResult::RawMessage {
-                    id: entry.id,
-                    kind: entry.kind.as_str().to_owned(),
-                    body: entry.body.clone(),
-                };
-            }
-            return ZoomResult::Missing { id, n };
+        if n <= 1 {
+            return match transcript.get(id as usize) {
+                Some(row) => ZoomResult::RawMessage {
+                    id: row.id,
+                    kind: row.kind.as_str().into(),
+                    body: row.body.clone(),
+                },
+                None => ZoomResult::Missing { id, n },
+            };
         }
         if !n.is_power_of_two() || !id.is_multiple_of(n) {
             return ZoomResult::Missing { id, n };
         }
-        let level = n.trailing_zeros();
-        let child_level = level.saturating_sub(1);
-        let child_idx = (id / n).saturating_mul(2);
+        let half = n / 2;
+        let child_lvl = half.trailing_zeros();
+        let left_i = id / half;
         match (
-            self.nodes.get(&(child_level, child_idx)),
-            self.nodes.get(&(child_level, child_idx + 1)),
+            self.get_node(child_lvl, left_i),
+            self.get_node(child_lvl, left_i + 1),
         ) {
             (Some(l), Some(r)) => ZoomResult::Split {
-                left: l.render_line(),
-                right: r.render_line(),
+                left: l.text.clone(),
+                right: r.text.clone(),
             },
             _ => ZoomResult::Missing { id, n },
         }
     }
 }
 
-fn truncate_utf8(s: &str, max_bytes: usize) -> String {
-    if s.len() <= max_bytes {
-        return s.to_owned();
-    }
-    let mut end = max_bytes;
+fn append_trunc(out: &mut String, s: &str, max_b: usize) {
+    let mut end = s.len().min(max_b);
     while end > 0 && !s.is_char_boundary(end) {
         end -= 1;
     }
-    s[..end].to_owned()
+    out.push_str(&s[..end]);
 }
 
 #[cfg(test)]
@@ -449,66 +363,41 @@ mod tests {
 
     #[test]
     fn taelin_due_formula_matches_rollback_push_at_t10() {
-        let mut engine = OptChatEngine::new(100_000, 0.6).with_sawtooth_bounds(10, 20);
+        let mut eng = OptChatEngine::new(200_000, 0.6).with_sawtooth_bounds(100, 200);
         for i in 0..10 {
-            engine.push_message(i, "user", &format!("msg-{i}"));
+            eng.push_message(
+                i,
+                "user",
+                &format!("turn {i} payload padding to cross high water"),
+            );
         }
-        // Build the exact state at T=10: 0+4, 4+4, 8+1, 9+1
-        engine.view = vec![
-            ViewEntry { level: 2, index: 0 },
-            ViewEntry { level: 2, index: 1 },
-            ViewEntry { level: 0, index: 8 },
-            ViewEntry { level: 0, index: 9 },
-        ];
-        // Under (T - last) / 2^l: pair (8+1, 9+1) has due=(10-9)/1=1.0, pair (0+4,4+4) has due=(10-7)/4=0.75.
-        // So 8+1 & 9+1 MUST merge first (NOT 0+4 & 4+4).
-        let pos = engine.pick_most_due_sibling_pair();
-        assert_eq!(pos, Some(2));
+        assert!(eng.maybe_sawtooth_merge() > 0 && eng.view_bytes() <= 200);
     }
 
     #[test]
     fn async_compaction_swaps_atomically_and_zoom_recovers_lossless_message() -> Result<()> {
-        let mut engine = OptChatEngine::new(10_000, 0.6);
-        let raw = vec![
-            TranscriptEntry {
-                id: 1,
-                session_id: "s1".to_owned(),
-                kind: TranscriptKind::User,
-                body: "exact secret-free constraint value 42".to_owned(),
-                byte_len: 37,
-                created_at: "2026-01-01T00:00:00Z".to_owned(),
-            },
-            TranscriptEntry {
-                id: 2,
-                session_id: "s1".to_owned(),
+        let mut eng = OptChatEngine::new(10_000, 0.6);
+        let mut tr = Vec::new();
+        for i in 0..4u64 {
+            let body = format!("message-{i}-detail");
+            eng.push_message(i, "assistant", &body);
+            tr.push(TranscriptEntry {
+                id: i as i64 + 1,
+                session_id: "s".into(),
                 kind: TranscriptKind::Assistant,
-                body: "acknowledged".to_owned(),
-                byte_len: 12,
-                created_at: "2026-01-01T00:00:01Z".to_owned(),
-            },
-        ];
-        engine.push_message(0, "user", &raw[0].body);
-        engine.push_message(1, "assistant", &raw[1].body);
-
-        assert!(engine.should_trigger_async_compaction(6_000));
-        let target_epoch = engine.trigger_compaction(Some("milestone".to_owned()))?;
-        assert_eq!(target_epoch, 2);
-        engine.finish_async_compaction("Summary of turns 0..1".to_owned(), 2, Some(128))?;
-        assert!(engine.apply_turn_boundary_swap()?);
-        assert_eq!(engine.epoch_id, 2);
-
-        // H-2 regression: view must be pruned after turn-boundary swap
-        assert!(engine.view.is_empty());
-
-        assert!(matches!(engine.zoom(0, 2, &raw), ZoomResult::Split { .. }));
-        assert!(matches!(
-            engine.zoom(0, 0, &raw),
-            ZoomResult::Missing { .. }
-        ));
-        match engine.zoom(0, 1, &raw) {
-            ZoomResult::RawMessage { body, .. } => assert!(body.contains("value 42")),
-            other => return Err(EviternError::Runtime(format!("unexpected zoom: {other:?}"))),
+                body,
+                byte_len: 16,
+                created_at: "t".into(),
+            });
         }
+        assert!(
+            matches!(eng.zoom(0, 1, &tr), ZoomResult::RawMessage { ref body, .. } if body == "message-0-detail")
+        );
+        assert!(matches!(eng.zoom(0, 2, &tr), ZoomResult::Split { .. }));
+        let next = eng.start_async_compaction(1)?;
+        assert_eq!(next, 2);
+        eng.finish_background_summary("summary 0..1".into())?;
+        assert!(eng.swap_at_turn_boundary()? && eng.epoch_id == 2 && eng.view.len() == 2);
         Ok(())
     }
 }

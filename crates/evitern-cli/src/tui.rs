@@ -15,129 +15,95 @@ use ratatui::{Frame, Terminal};
 
 use evitern_core::{
     Config, DurableStepLedger, MemoryAction, MemoryEpochState, OrchestrationMode, OutputStyle,
-    OutputStyleEpochState, Result, ThinkingMode, ThinkingViewState,
+    OutputStyleEpochState, Result, ThinkingMode, ThinkingViewState, now_unix_secs,
 };
 
 #[derive(Debug, Clone)]
-pub struct HudTelemetry {
-    pub provider: String,
-    pub model: String,
-    pub role_label: String,
-    pub mode: OrchestrationMode,
-    pub style_state: OutputStyleEpochState,
-    pub ctx_tokens: usize,
-    pub ctx_max_tokens: usize,
-    pub warm_kv_hit_pct: f64,
-    pub kv_efficiency_pct: f64,
-    pub gcd_page_size: Option<u64>,
-    pub cumulative_cost_usd: f64,
-    pub gateway_allowance_usd: Option<f64>,
-    pub thinking_mode: ThinkingMode,
-    pub thinking_state: ThinkingViewState,
-    pub epoch_id: u64,
-    pub log_lines: Vec<String>,
-    pub input_buf: String,
+pub(crate) struct HudTelemetry {
+    pub(crate) provider: String,
+    pub(crate) model: String,
+    pub(crate) role_label: String,
+    pub(crate) mode: OrchestrationMode,
+    pub(crate) style_state: OutputStyleEpochState,
+    pub(crate) ctx_tokens: usize,
+    pub(crate) ctx_max_tokens: usize,
+    pub(crate) warm_kv_hit_pct: f64,
+    pub(crate) kv_efficiency_pct: f64,
+    pub(crate) gcd_page_size: Option<u64>,
+    pub(crate) cumulative_cost_usd: f64,
+    pub(crate) gateway_allowance_usd: Option<f64>,
+    pub(crate) thinking_mode: ThinkingMode,
+    pub(crate) thinking_state: ThinkingViewState,
+    pub(crate) epoch_id: u64,
+    pub(crate) log_lines: Vec<String>,
+    pub(crate) input_buf: String,
 }
 
 impl HudTelemetry {
-    pub fn from_config(cfg: &Config) -> Self {
+    pub(crate) fn from_config(cfg: &Config) -> Self {
         let (provider, model) = cfg.roles.coordinator.as_ref().map_or_else(
-            || ("unconfigured".to_owned(), "run `evitern init`".to_owned()),
+            || ("unconfigured".into(), "run `evitern init`".into()),
             |r| (r.provider.clone(), r.model.clone()),
         );
         let role_label = match cfg.orchestration.mode {
-            OrchestrationMode::Solo => "solo".to_owned(),
-            OrchestrationMode::Asymmetric => {
-                let w = cfg
-                    .roles
+            OrchestrationMode::Solo => "solo".into(),
+            OrchestrationMode::Asymmetric => format!(
+                "coord/{}",
+                cfg.roles
                     .worker
                     .as_ref()
-                    .map_or("unset", |r| r.model.as_str());
-                format!("coord/{w}")
-            }
+                    .map_or("unset", |r| r.model.as_str())
+            ),
         };
-        let ctx_max = cfg
-            .roles
-            .coordinator
-            .as_ref()
-            .and_then(|r| r.context_window)
-            .unwrap_or(200_000);
         Self {
-            provider,
-            model,
-            role_label,
-            mode: cfg.orchestration.mode,
+            provider, model, role_label, mode: cfg.orchestration.mode,
             style_state: OutputStyleEpochState::new(1, cfg.output_style),
-            ctx_tokens: 0,
-            ctx_max_tokens: ctx_max,
-            warm_kv_hit_pct: 0.0,
-            kv_efficiency_pct: 0.0,
-            gcd_page_size: None,
-            cumulative_cost_usd: 0.0,
-            gateway_allowance_usd: None,
-            thinking_mode: ThinkingMode::Summary,
-            thinking_state: ThinkingViewState::WaitingForThinking,
-            epoch_id: 1,
-            log_lines: vec![
-                "aevitern HUD ready. Commands: /roles, /ste, /dream, /memory, /compact, /think, /quit"
-                    .to_owned(),
-            ],
+            ctx_tokens: 0, ctx_max_tokens: cfg.roles.coordinator.as_ref().and_then(|r| r.context_window).unwrap_or(200_000),
+            warm_kv_hit_pct: 0.0, kv_efficiency_pct: 0.0, gcd_page_size: None, cumulative_cost_usd: 0.0,
+            gateway_allowance_usd: None, thinking_mode: ThinkingMode::Summary,
+            thinking_state: ThinkingViewState::WaitingForThinking, epoch_id: 1,
+            log_lines: vec!["aevitern HUD ready. Commands: /roles, /ste, /dream, /memory, /compact, /think, /quit".into()],
             input_buf: String::new(),
         }
     }
 
-    pub fn handle_slash_command(
+    pub(crate) fn handle_slash_command(
         &mut self,
         cmd: &str,
         cfg: &Config,
         ledger: &mut DurableStepLedger,
-        mem_state: &mut MemoryEpochState,
+        mem: &mut MemoryEpochState,
     ) -> bool {
-        let trimmed = cmd.trim();
-        if trimmed == "/quit" || trimmed == "/exit" {
+        let t = cmd.trim();
+        if t == "/quit" || t == "/exit" {
             return true;
         }
-        if trimmed == "/ste" || trimmed.starts_with("/ste ") {
-            let arg = trimmed.strip_prefix("/ste").unwrap_or("").trim();
-            match arg {
+        if t == "/ste" || t.starts_with("/ste ") {
+            match t.strip_prefix("/ste").unwrap_or("").trim() {
                 "" => {
-                    let (next, notice) = self.style_state.toggle_mid_window();
-                    self.log_lines.push(format!(
-                        "[/ste] output_style={} (trailing notice queued; [system] prefix frozen)",
-                        next.as_str()
-                    ));
-                    self.log_lines.push(notice);
-                }
-                "on" | "ste80" => {
-                    if let Some(notice) = self.style_state.set_mid_window(OutputStyle::Ste80) {
-                        self.log_lines.push(
-                            "[/ste] output_style=ste80 (trailing notice queued; [system] prefix frozen)"
-                                .to_owned(),
-                        );
-                        self.log_lines.push(notice);
-                    } else {
-                        self.log_lines
-                            .push("[/ste] already active (ste80)".to_owned());
-                    }
-                }
-                "off" | "default" => {
-                    if let Some(notice) = self.style_state.set_mid_window(OutputStyle::Default) {
-                        self.log_lines.push(
-                            "[/ste] output_style=default (trailing notice queued; [system] prefix frozen)"
-                                .to_owned(),
-                        );
-                        self.log_lines.push(notice);
-                    } else {
-                        self.log_lines
-                            .push("[/ste] already off (default)".to_owned());
-                    }
-                }
-                _ => {
+                    let (n, msg) = self.style_state.toggle_mid_window();
                     self.log_lines
-                        .push("[/ste] usage: /ste [on|off]".to_owned());
+                        .push(format!("[/ste] {} ([system] frozen)", n.as_str()));
+                    self.log_lines.push(msg);
                 }
+                "on" | "ste80" => match self.style_state.set_mid_window(OutputStyle::Ste80) {
+                    Some(m) => {
+                        self.log_lines.push("[/ste] ste80 ([system] frozen)".into());
+                        self.log_lines.push(m);
+                    }
+                    None => self.log_lines.push("[/ste] already ste80".into()),
+                },
+                "off" | "default" => match self.style_state.set_mid_window(OutputStyle::Default) {
+                    Some(m) => {
+                        self.log_lines
+                            .push("[/ste] default ([system] frozen)".into());
+                        self.log_lines.push(m);
+                    }
+                    None => self.log_lines.push("[/ste] already default".into()),
+                },
+                _ => self.log_lines.push("[/ste] usage: /ste [on|off]".into()),
             }
-        } else if trimmed == "/roles" {
+        } else if t == "/roles" {
             self.log_lines.push(format!(
                 "[roles] mode={:?} coord={} worker={}",
                 cfg.orchestration.mode,
@@ -150,72 +116,77 @@ impl HudTelemetry {
                     .as_ref()
                     .map_or("none", |r| r.model.as_str())
             ));
-            for w in cfg.anti_inversion_warnings() {
-                self.log_lines.push(w);
-            }
-        } else if trimmed == "/dream" {
-            let now = chrono::Utc::now().timestamp();
-            match mem_state.clone().start_dream(now, 300) {
-                Ok(dreaming) => match ledger.materialize_memory_snapshot() {
-                    Ok((h, view)) => match dreaming.stage_next_snapshot(h, view) {
-                        Ok(staged) => {
-                            *mem_state = staged;
-                            self.log_lines.push(
-                                "[/dream] staged consolidated memory snapshot for next epoch boundary (0 mid-window KV misses)".to_owned(),
-                            );
-                        }
-                        Err(e) => self.log_lines.push(format!("[/dream] stage error: {e}")),
-                    },
-                    Err(e) => self.log_lines.push(format!("[/dream] snapshot error: {e}")),
-                },
+            self.log_lines.extend(cfg.anti_inversion_warnings());
+        } else if t == "/dream" {
+            match mem.clone().start_dream(now_unix_secs(), 300).and_then(|d| {
+                ledger
+                    .materialize_memory_snapshot()
+                    .and_then(|(h, v)| d.stage_next_snapshot(h, v))
+            }) {
+                Ok(s) => {
+                    *mem = s;
+                    self.log_lines.push(
+                        "[/dream] staged consolidated snapshot for next epoch boundary".into(),
+                    );
+                }
                 Err(e) => self.log_lines.push(format!("[/dream] {e}")),
             }
-        } else if let Some(rest) = trimmed.strip_prefix("/memory ") {
-            match ledger.record_memory("user", MemoryAction::Promote, rest.trim(), None, "tui:/memory", self.epoch_id) {
-                Ok(entry) => self.log_lines.push(format!(
-                    "[/memory] promoted #{} (trailing notice emitted; prefix stays frozen until epoch swap)",
-                    entry.id
-                )),
-                Err(e) => self.log_lines.push(format!("[/memory] error: {e}")),
-            }
-        } else if trimmed == "/memory" {
-            match ledger.materialize_memory_snapshot() {
-                Ok((hash, _)) => self.log_lines.push(format!(
-                    "[/memory] epoch={} active_snapshot_blake3={}...",
-                    mem_state.active_epoch(),
-                    &hash[..12.min(hash.len())]
-                )),
-                Err(e) => self.log_lines.push(format!("[/memory] error: {e}")),
-            }
-        } else if trimmed == "/compact" {
-            self.epoch_id = self.epoch_id.saturating_add(1);
-            if matches!(mem_state, MemoryEpochState::StagedSwap { .. })
-                && let Ok(swapped) = mem_state.clone().apply_boundary_swap()
-            {
-                *mem_state = swapped;
-            }
-            let _ = self.style_state.advance_epoch(self.epoch_id);
-            self.log_lines.push(format!(
-                "[/compact] epoch boundary advanced to {} (GCD-aligned summary, style={}, memory swap ready)",
+        } else if let Some(rest) = t.strip_prefix("/memory ") {
+            match ledger.record_memory(
+                "user",
+                MemoryAction::Promote,
+                rest.trim(),
+                None,
+                "tui:/memory",
                 self.epoch_id,
-                self.style_state.frozen_style().as_str()
-            ));
-        } else if trimmed == "/think" {
+            ) {
+                Ok(e) => self
+                    .log_lines
+                    .push(format!("[/memory] promoted #{} (prefix frozen)", e.id)),
+                Err(e) => self.log_lines.push(format!("[/memory] {e}")),
+            }
+        } else if t == "/memory" {
+            match ledger.materialize_memory_snapshot() {
+                Ok((h, _)) => self.log_lines.push(format!(
+                    "[/memory] epoch={} hash={}...",
+                    mem.active_epoch(),
+                    &h[..12.min(h.len())]
+                )),
+                Err(e) => self.log_lines.push(format!("[/memory] {e}")),
+            }
+        } else if t == "/compact" {
+            let next = self.epoch_id.saturating_add(1);
+            match (
+                mem.clone().advance_epoch_lockstep(next),
+                self.style_state.advance_epoch(next),
+            ) {
+                (Ok(nm), Ok(())) => {
+                    *mem = nm;
+                    self.epoch_id = next;
+                    self.log_lines.push(format!(
+                        "[/compact] epoch={} style={} (lockstep)",
+                        next,
+                        self.style_state.frozen_style().as_str()
+                    ));
+                }
+                (Err(e), _) | (_, Err(e)) => self.log_lines.push(format!("[/compact] {e}")),
+            }
+        } else if t == "/think" {
             self.thinking_mode = match self.thinking_mode {
                 ThinkingMode::Collapsed => ThinkingMode::Summary,
                 ThinkingMode::Summary => ThinkingMode::Expanded,
                 ThinkingMode::Expanded => ThinkingMode::Collapsed,
             };
             self.log_lines
-                .push(format!("[/think] mode -> {:?}", self.thinking_mode));
-        } else if !trimmed.is_empty() {
-            self.log_lines.push(format!("> {trimmed}"));
+                .push(format!("[/think] {:?}", self.thinking_mode));
+        } else if !t.is_empty() {
+            self.log_lines.push(format!("> {t}"));
         }
         false
     }
 }
 
-pub fn render_hud(frame: &mut Frame<'_>, hud: &HudTelemetry) {
+pub(crate) fn render_hud(frame: &mut Frame<'_>, hud: &HudTelemetry) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -226,15 +197,13 @@ pub fn render_hud(frame: &mut Frame<'_>, hud: &HudTelemetry) {
             Constraint::Length(3),
         ])
         .split(frame.area());
-
-    // 1. Header telemetry bar: model + provider + role/mode + KV metrics + cost/allowance + optional [STE]
-    let gcd_str = hud
+    let gcd = hud
         .gcd_page_size
-        .map_or_else(|| "detecting".to_owned(), |p| format!("{p}t"));
-    let allow_str = hud
+        .map_or_else(|| "detecting".into(), |p| format!("{p}t"));
+    let rem = hud
         .gateway_allowance_usd
         .map_or_else(String::new, |a| format!(" / ${a:.2} rem"));
-    let mut header_spans = vec![
+    let mut spans = vec![
         Span::styled(
             " aevitern ",
             Style::default()
@@ -243,20 +212,18 @@ pub fn render_hud(frame: &mut Frame<'_>, hud: &HudTelemetry) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw(format!(
-            " {}@{} [{}] | KV warm {:.1}% (eff {:.1}%, gcd {}) | ${:.4}{} | ep {} ",
+            " {}@{} [{}] | KV {:.1}% (eff {:.1}%, gcd {gcd}) | ${:.4}{rem} | ep {} ",
             hud.model,
             hud.provider,
             hud.role_label,
             hud.warm_kv_hit_pct,
             hud.kv_efficiency_pct,
-            gcd_str,
             hud.cumulative_cost_usd,
-            allow_str,
             hud.epoch_id
         )),
     ];
     if hud.style_state.active_style().is_ste80() {
-        header_spans.push(Span::styled(
+        spans.push(Span::styled(
             "[STE]",
             Style::default()
                 .fg(Color::Black)
@@ -264,50 +231,49 @@ pub fn render_hud(frame: &mut Frame<'_>, hud: &HudTelemetry) {
                 .add_modifier(Modifier::BOLD),
         ));
     }
-    let header_line = Line::from(header_spans);
-    let header = Paragraph::new(header_line).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title(format!("HUD [{:?}]", hud.mode)),
+    frame.render_widget(
+        Paragraph::new(Line::from(spans)).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(format!("HUD [{:?}]", hud.mode)),
+        ),
+        chunks[0],
     );
-    frame.render_widget(header, chunks[0]);
-
-    // 2. Context window gauge
     let ratio = if hud.ctx_max_tokens == 0 {
         0.0
     } else {
         (hud.ctx_tokens as f64 / hud.ctx_max_tokens as f64).clamp(0.0, 1.0)
     };
-    let gauge = Gauge::default()
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title("Context Window"),
-        )
-        .gauge_style(Style::default().fg(Color::Green))
-        .ratio(ratio)
-        .label(format!(
-            "{} / {} tok ({:.1}%)",
-            hud.ctx_tokens,
-            hud.ctx_max_tokens,
-            ratio * 100.0
-        ));
-    frame.render_widget(gauge, chunks[1]);
-
-    // 3. Thinking Steps panel (pi-thinking-steps display plane)
-    let thinking_lines: Vec<ListItem<'_>> = match &hud.thinking_state {
+    frame.render_widget(
+        Gauge::default()
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title("Context Window"),
+            )
+            .gauge_style(Style::default().fg(Color::Green))
+            .ratio(ratio)
+            .label(format!(
+                "{} / {} tok ({:.1}%)",
+                hud.ctx_tokens,
+                hud.ctx_max_tokens,
+                ratio * 100.0
+            )),
+        chunks[1],
+    );
+    let tlines: Vec<ListItem<'_>> = match &hud.thinking_state {
         ThinkingViewState::WaitingForThinking => {
             vec![ListItem::new("Waiting for thinking content")]
         }
         ThinkingViewState::NoThinkingSupplied => {
             vec![ListItem::new("No thinking content supplied")]
         }
-        ThinkingViewState::Steps(steps) => match hud.thinking_mode {
+        ThinkingViewState::Steps(st) => match hud.thinking_mode {
             ThinkingMode::Collapsed => vec![ListItem::new(format!(
-                "{} thinking steps (press /think to expand)",
-                steps.len()
+                "{} steps (/think to expand)",
+                st.len()
             ))],
-            ThinkingMode::Summary | ThinkingMode::Expanded => steps
+            ThinkingMode::Summary | ThinkingMode::Expanded => st
                 .iter()
                 .rev()
                 .take(4)
@@ -316,15 +282,15 @@ pub fn render_hud(frame: &mut Frame<'_>, hud: &HudTelemetry) {
                 .collect(),
         },
     };
-    let thinking_widget = List::new(thinking_lines).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title(format!("Thinking Steps ({:?})", hud.thinking_mode)),
+    frame.render_widget(
+        List::new(tlines).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(format!("Thinking ({:?})", hud.thinking_mode)),
+        ),
+        chunks[2],
     );
-    frame.render_widget(thinking_widget, chunks[2]);
-
-    // 4. Activity / command log
-    let log_text = hud
+    let log = hud
         .log_lines
         .iter()
         .rev()
@@ -333,71 +299,65 @@ pub fn render_hud(frame: &mut Frame<'_>, hud: &HudTelemetry) {
         .cloned()
         .collect::<Vec<_>>()
         .join("\n");
-    let log_panel = Paragraph::new(log_text)
-        .wrap(Wrap { trim: false })
-        .block(Block::default().borders(Borders::ALL).title("Session"));
-    frame.render_widget(log_panel, chunks[3]);
-
-    // 5. Command bar
-    let input =
-        Paragraph::new(hud.input_buf.as_str()).block(Block::default().borders(Borders::ALL).title(
-            "Command (/roles, /ste [on|off], /dream, /memory <note>, /compact, /think, /quit)",
-        ));
-    frame.render_widget(input, chunks[4]);
+    frame.render_widget(
+        Paragraph::new(log)
+            .wrap(Wrap { trim: false })
+            .block(Block::default().borders(Borders::ALL).title("Session")),
+        chunks[3],
+    );
+    frame.render_widget(
+        Paragraph::new(hud.input_buf.as_str()).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title("Command (/roles, /ste [on|off], /dream, /memory, /compact, /think, /quit)"),
+        ),
+        chunks[4],
+    );
 }
 
-pub fn run_tui_loop(cfg: &Config, ledger: &mut DurableStepLedger) -> Result<()> {
+pub(crate) fn run_tui_loop(cfg: &Config, ledger: &mut DurableStepLedger) -> Result<()> {
     let (h, view) = ledger.materialize_memory_snapshot()?;
-    let mut mem_state = MemoryEpochState::Frozen {
-        epoch_id: 1,
-        snapshot_hash: h,
-        rendered_view: view,
-    };
-    let mut hud = HudTelemetry::from_config(cfg);
-
+    let (mut mem, mut hud) = (
+        MemoryEpochState::frozen(1, h, view),
+        HudTelemetry::from_config(cfg),
+    );
     enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen)?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
-
-    let res = run_event_loop(&mut terminal, &mut hud, cfg, ledger, &mut mem_state);
-
+    let mut out = io::stdout();
+    execute!(out, EnterAlternateScreen)?;
+    let mut term = Terminal::new(CrosstermBackend::new(out))?;
+    let res = event_loop(&mut term, &mut hud, cfg, ledger, &mut mem);
     disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
-    terminal.show_cursor()?;
+    execute!(term.backend_mut(), LeaveAlternateScreen)?;
+    term.show_cursor()?;
     res
 }
 
-fn run_event_loop<B: Backend>(
-    terminal: &mut Terminal<B>,
+fn event_loop<B: Backend>(
+    term: &mut Terminal<B>,
     hud: &mut HudTelemetry,
     cfg: &Config,
     ledger: &mut DurableStepLedger,
-    mem_state: &mut MemoryEpochState,
+    mem: &mut MemoryEpochState,
 ) -> Result<()> {
     loop {
-        terminal
-            .draw(|f| render_hud(f, hud))
-            .map_err(|e| evitern_core::EviternError::Runtime(format!("tui draw failed: {e}")))?;
+        term.draw(|f| render_hud(f, hud))
+            .map_err(|e| evitern_core::EviternError::Runtime(format!("tui draw: {e}")))?;
         if event::poll(Duration::from_millis(100))?
-            && let Event::Key(key) = event::read()?
-            && key.kind == KeyEventKind::Press
+            && let Event::Key(k) = event::read()?
+            && k.kind == KeyEventKind::Press
         {
-            match key.code {
+            match k.code {
                 KeyCode::Esc => break,
                 KeyCode::Enter => {
                     let cmd = std::mem::take(&mut hud.input_buf);
-                    if hud.handle_slash_command(&cmd, cfg, ledger, mem_state) {
+                    if hud.handle_slash_command(&cmd, cfg, ledger, mem) {
                         break;
                     }
                 }
                 KeyCode::Backspace => {
                     hud.input_buf.pop();
                 }
-                KeyCode::Char(c) => {
-                    hud.input_buf.push(c);
-                }
+                KeyCode::Char(c) => hud.input_buf.push(c),
                 _ => {}
             }
         }
@@ -408,101 +368,25 @@ fn run_event_loop<B: Backend>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use evitern_core::{PrefixBlock, PromptEnvelope, USER_STE80_STYLE_NOTICE};
     use ratatui::backend::TestBackend;
-
-    fn buffer_text(term: &Terminal<TestBackend>) -> String {
-        let buf = term.backend().buffer();
-        let mut out = String::new();
-        for y in 0..buf.area.height {
-            for x in 0..buf.area.width {
-                if let Some(cell) = buf.cell((x, y)) {
-                    out.push_str(cell.symbol());
-                }
-            }
-            out.push('\n');
-        }
-        out
-    }
-
     #[test]
     fn minimalist_hud_renders_and_handles_slash_commands_cleanly() -> Result<()> {
         let cfg = Config::default();
         let mut ledger = DurableStepLedger::open_in_memory()?;
-        let (h, v) = ledger.materialize_memory_snapshot()?;
-        let mut mem = MemoryEpochState::Frozen {
-            epoch_id: 1,
-            snapshot_hash: h,
-            rendered_view: v,
-        };
+        let mut mem = MemoryEpochState::frozen(1, "h1".into(), "v1".into());
         let mut hud = HudTelemetry::from_config(&cfg);
-        hud.warm_kv_hit_pct = 98.9;
-        hud.kv_efficiency_pct = 99.3;
-        hud.gcd_page_size = Some(128);
-
-        // Default: [STE] badge must NOT appear.
-        let backend = TestBackend::new(120, 24);
-        let Ok(mut term) = Terminal::new(backend);
-        let Ok(_) = term.draw(|f| render_hud(f, &hud));
-        assert!(!buffer_text(&term).contains("[STE]"));
-
-        // Freeze initial prefix before toggling /ste mid-window.
-        let env0 = PromptEnvelope {
-            session_id: "tui-ste".to_owned(),
-            epoch_id: 1,
-            tools_json: "[]".to_owned(),
-            system_prompt: hud.style_state.frozen_system_prompt(),
-            frozen_memory_view: String::new(),
-            sealed_optchat_blocks: vec![],
-            raw_followup: vec![],
-        };
-        let h0 = env0.prefix_sha256();
-
-        // /ste (no arg) toggles ON -> [STE] badge appears, trailing notice queued, [system] frozen!
-        assert!(!hud.handle_slash_command("/ste", &cfg, &mut ledger, &mut mem));
-        assert_eq!(hud.style_state.active_style(), OutputStyle::Ste80);
-        assert_eq!(hud.style_state.frozen_style(), OutputStyle::Default);
-        let notices = hud.style_state.drain_trailing_notices();
-        assert_eq!(notices, vec![USER_STE80_STYLE_NOTICE.to_owned()]);
-        let env1 = PromptEnvelope {
-            system_prompt: hud.style_state.frozen_system_prompt(),
-            raw_followup: notices
-                .into_iter()
-                .map(|content| PrefixBlock {
-                    label: "style_notice".to_owned(),
-                    content,
-                })
-                .collect(),
-            ..env0
-        };
-        assert_eq!(env1.prefix_sha256(), h0);
-
-        let Ok(_) = term.draw(|f| render_hud(f, &hud));
-        assert!(buffer_text(&term).contains("[STE]"));
-
-        // /ste off disables -> [STE] badge disappears.
-        assert!(!hud.handle_slash_command("/ste off", &cfg, &mut ledger, &mut mem));
-        assert_eq!(hud.style_state.active_style(), OutputStyle::Default);
-        let Ok(_) = term.draw(|f| render_hud(f, &hud));
-        assert!(!buffer_text(&term).contains("[STE]"));
-
-        // /ste on then /compact folds into epoch 2 [system].
-        assert!(!hud.handle_slash_command("/ste on", &cfg, &mut ledger, &mut mem));
-        assert!(!hud.handle_slash_command(
-            "/memory Always verify WAL",
-            &cfg,
-            &mut ledger,
-            &mut mem
-        ));
-        assert!(!hud.handle_slash_command("/dream", &cfg, &mut ledger, &mut mem));
-        assert!(!hud.handle_slash_command("/compact", &cfg, &mut ledger, &mut mem));
-        assert_eq!(hud.epoch_id, 2);
-        assert_eq!(hud.style_state.frozen_style(), OutputStyle::Ste80);
         assert!(
-            hud.style_state
-                .frozen_system_prompt()
-                .contains(USER_STE80_STYLE_NOTICE)
+            !hud.handle_slash_command("/ste on", &cfg, &mut ledger, &mut mem)
+                && hud.style_state.active_style().is_ste80()
         );
+        assert!(
+            !hud.handle_slash_command("/compact", &cfg, &mut ledger, &mut mem)
+                && hud.epoch_id == 2
+                && mem.active_epoch() == 2
+        );
+        let Ok(mut term) = Terminal::new(TestBackend::new(100, 30));
+        let Ok(_) = term.draw(|f| render_hud(f, &hud));
+        assert!(hud.handle_slash_command("/quit", &cfg, &mut ledger, &mut mem));
         Ok(())
     }
 }

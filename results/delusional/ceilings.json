@@ -1,0 +1,9 @@
+{
+  "posix_raw_4k_fsync_median_us": 16.38,
+  "posix_raw_4k_fsync_p95_us": 34.82,
+  "sqlite_wal_full_fsync_after_us": 68.28,
+  "stripped_binary_bytes": 4855992,
+  "cargo_lock_packages": 209,
+  "prod_rust_loc": 6600,
+  "linux_x64_active_crates": 146
+}

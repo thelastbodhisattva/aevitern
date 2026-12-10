@@ -1,17 +1,21 @@
-use std::io::Write;
 use std::time::{Duration, Instant};
 
-use flate2::Compression;
-use flate2::write::GzEncoder;
-use reqwest::header::{
-    AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue,
-};
+use bytes::Bytes;
+use http::header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue, USER_AGENT};
+use http::{Method, Request};
+use http_body_util::{BodyExt, Full};
+use hyper_rustls::HttpsConnectorBuilder;
+use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::rt::TokioExecutor;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
+use evitern_core::kv_cache::compute_throughput;
+use evitern_core::thinking::filter_reasoning_for_wire;
 use evitern_core::{
-    EviternError, ProtocolFormat, ProviderConfig, ProviderProtocolGuard, ReasoningBlock,
+    AuthMode, EviternError, ProtocolFormat, ProviderConfig, ProviderProtocolGuard, ReasoningBlock,
     ReasoningEffort, Result, RoleBinding, SecretScrubber, ThroughputMetrics, TurnUsage,
-    thinking::filter_reasoning_for_wire,
 };
 
 use crate::process::DeadlineWatch;
@@ -22,10 +26,10 @@ pub struct ChatMessage {
     pub content: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct LlmRequest {
     pub messages: Vec<ChatMessage>,
-    pub tools: Option<serde_json::Value>,
+    pub tools: Option<Value>,
     pub prompt_cache_key: Option<String>,
     pub max_tokens: usize,
     pub temperature: Option<f64>,
@@ -35,41 +39,135 @@ pub struct LlmRequest {
     pub retry_bump: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+impl LlmRequest {
+    pub fn simple(messages: Vec<ChatMessage>, max_tokens: usize, stream: bool) -> Self {
+        Self {
+            messages,
+            tools: None,
+            prompt_cache_key: None,
+            max_tokens,
+            temperature: None,
+            top_p: None,
+            stream,
+            prior_reasoning: Vec::new(),
+            retry_bump: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LlmResponse {
     pub text: String,
-    pub reasoning_blocks: Vec<ReasoningBlock>,
+    pub reasoning: Vec<ReasoningBlock>,
     pub usage: TurnUsage,
     pub throughput: ThroughputMetrics,
     pub finish_reason: Option<String>,
     pub raw_status: u16,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct UsageQuota {
-    pub raw: serde_json::Value,
-    pub remaining_usd: Option<f64>,
+#[derive(Debug, Default)]
+pub struct SseCursorFramer {
+    buf: Vec<u8>,
 }
 
-/// Wire transport with HTTP/2 keep-alive (`10s` interval, `keep_alive_while_idle(true)`, `tcp_keepalive`),
-/// optional gzip request compression, strict protocol guards, and deadline cancellation.
+impl SseCursorFramer {
+    pub fn push_chunk(&mut self, chunk: &[u8], mut on_data: impl FnMut(&str)) {
+        self.buf.extend_from_slice(chunk);
+        let mut pos = 0;
+        while let Some(rel) = self.buf[pos..].iter().position(|&b| b == b'\n') {
+            emit_sse(&self.buf[pos..pos + rel], &mut on_data);
+            pos += rel + 1;
+        }
+        if pos == self.buf.len() {
+            self.buf.clear();
+        } else if pos > 0 {
+            self.buf.copy_within(pos.., 0);
+            self.buf.truncate(self.buf.len() - pos);
+        }
+    }
+    pub fn finish(&mut self, mut on_data: impl FnMut(&str)) {
+        if !self.buf.is_empty() {
+            emit_sse(&self.buf, &mut on_data);
+            self.buf.clear();
+        }
+    }
+}
+
+#[inline]
+fn emit_sse(raw: &[u8], on_data: &mut impl FnMut(&str)) {
+    if raw.len() <= 5 {
+        return;
+    }
+    let Some(rest) = trim_ws(raw).strip_prefix(b"data:") else {
+        return;
+    };
+    let p = trim_ws(rest);
+    if !p.is_empty() && p != b"[DONE]" {
+        match std::str::from_utf8(p) {
+            Ok(s) => on_data(s),
+            Err(_) => on_data(&String::from_utf8_lossy(p)),
+        }
+    }
+}
+
+#[inline]
+fn trim_ws(mut s: &[u8]) -> &[u8] {
+    while let Some((&b, r)) = s.split_first() {
+        if b.is_ascii_whitespace() {
+            s = r;
+        } else {
+            break;
+        }
+    }
+    while let Some((&b, r)) = s.split_last() {
+        if b.is_ascii_whitespace() {
+            s = r;
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+pub fn rescale_frame_tokens(frames: &mut [(f64, u64)], reported_visible: u64) {
+    let est: u64 = frames.iter().fold(0, |a, &(_, t)| a.saturating_add(t));
+    if est == 0 || frames.is_empty() {
+        return;
+    }
+    let (mut prev, mut run, es, rep) = (0u64, 0u128, u128::from(est), u128::from(reported_visible));
+    for (_, tok) in frames.iter_mut() {
+        run += u128::from(*tok);
+        let target = ((run * rep + es / 2) / es) as u64;
+        *tok = target.saturating_sub(prev);
+        prev = target;
+    }
+}
+
+fn jstr<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
+    v.get(k).and_then(Value::as_str)
+}
+fn ju64(v: &Value, k: &str) -> u64 {
+    v.get(k).and_then(Value::as_u64).unwrap_or(0)
+}
+
+type HttpsClient = Client<hyper_rustls::HttpsConnector<HttpConnector>, Full<Bytes>>;
+
 #[derive(Debug, Clone)]
 pub struct LlmTransport {
-    client: reqwest::Client,
+    client: HttpsClient,
     scrubber: SecretScrubber,
 }
 
 impl LlmTransport {
     pub fn new() -> Result<Self> {
-        let client = reqwest::Client::builder()
-            .http2_keep_alive_interval(Some(Duration::from_secs(10)))
-            .http2_keep_alive_while_idle(true)
-            .http2_keep_alive_timeout(Duration::from_secs(20))
-            .tcp_keepalive(Some(Duration::from_secs(15)))
-            .pool_idle_timeout(Duration::from_secs(180))
-            .connect_timeout(Duration::from_secs(30))
-            .build()
-            .map_err(|e| EviternError::Runtime(format!("http client init failed: {e}")))?;
+        let https = HttpsConnectorBuilder::new()
+            .with_webpki_roots()
+            .https_or_http()
+            .enable_http1()
+            .build();
+        let client = Client::builder(TokioExecutor::new())
+            .pool_idle_timeout(Duration::from_secs(90))
+            .build(https);
         Ok(Self {
             client,
             scrubber: SecretScrubber::new()?,
@@ -78,12 +176,15 @@ impl LlmTransport {
 
     pub async fn send(
         &self,
-        provider: &ProviderConfig,
+        prov: &ProviderConfig,
         role: &RoleBinding,
         api_key: Option<&str>,
         req: &LlmRequest,
-        deadline: Option<&DeadlineWatch>,
+        dl: Option<&DeadlineWatch>,
     ) -> Result<LlmResponse> {
+        if dl.is_some_and(DeadlineWatch::is_expired) {
+            return Err(EviternError::DeadlineExceeded("expired before send".into()));
+        }
         let guard = ProviderProtocolGuard::build(
             role,
             req.temperature,
@@ -91,483 +192,457 @@ impl LlmTransport {
             req.max_tokens,
             req.retry_bump,
         )?;
-        let (url, payload) = match provider.protocol {
+        let (url, payload) = match prov.protocol {
             ProtocolFormat::OpenAiCompatible => {
-                self.build_openai_payload(provider, role, &guard, req)?
+                self.build_openai_payload(prov, role, &guard, req)?
             }
             ProtocolFormat::AnthropicCompatible => {
-                self.build_anthropic_payload(provider, role, &guard, req)?
+                self.build_anthropic_payload(prov, role, &guard, req)?
             }
         };
         ProviderProtocolGuard::validate_wire_payload(role, &payload)?;
-
-        let headers = build_headers(provider, api_key)?;
-        let json_bytes = serde_json::to_vec(&payload)?;
-        let mut builder = self.client.post(&url).headers(headers);
-        if provider.gzip_requests && json_bytes.len() >= 1_024 {
-            let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-            encoder.write_all(&json_bytes)?;
-            let gz = encoder.finish()?;
-            builder = builder
-                .header(CONTENT_ENCODING, "gzip")
-                .header(CONTENT_TYPE, "application/json")
-                .body(gz);
-        } else {
-            builder = builder
-                .header(CONTENT_TYPE, "application/json")
-                .body(json_bytes);
-        }
-
+        let http_req = build_http_req(&url, prov, api_key, &payload)?;
         let started = Instant::now();
-        let mut dl_rx = deadline.map(DeadlineWatch::subscribe);
+        let mut dl_rx = dl.map(DeadlineWatch::subscribe);
         let resp = tokio::select! {
-            r = builder.send() => r.map_err(|e| EviternError::Runtime(format!("http send failed: {e}")))?,
-            () = wait_deadline(&mut dl_rx) => {
-                return Err(EviternError::DeadlineExceeded("deadline expired during HTTP connect".to_owned()));
-            }
+            r = self.client.request(http_req) => r.map_err(|e| EviternError::Runtime(format!("http: {e}")))?,
+            () = wait_dl(&mut dl_rx) => return Err(EviternError::DeadlineExceeded("connect timeout".into())),
         };
         let status = resp.status().as_u16();
-        if !resp.status().is_success() {
-            let body = resp.text().await.unwrap_or_default();
+        let body = resp.into_body();
+        if !(200..300).contains(&status) {
+            let raw = body
+                .collect()
+                .await
+                .map(|c| c.to_bytes())
+                .unwrap_or_default();
             return Err(EviternError::Runtime(format!(
-                "provider HTTP {status} from {url}: {}",
-                self.scrubber
-                    .scrub(&body.chars().take(600).collect::<String>())
+                "HTTP {status} {url}: {}",
+                self.scrubber.scrub(
+                    &String::from_utf8_lossy(&raw)
+                        .chars()
+                        .take(600)
+                        .collect::<String>()
+                )
             )));
         }
-
-        if req.stream {
-            self.read_sse_stream(resp, provider.protocol, role, started, &mut dl_rx, status)
-                .await
-        } else {
-            let body_text = tokio::select! {
-                t = resp.text() => t.map_err(|e| EviternError::Runtime(format!("http read failed: {e}")))?,
-                () = wait_deadline(&mut dl_rx) => {
-                    return Err(EviternError::DeadlineExceeded("deadline expired reading response".to_owned()));
-                }
+        if !req.stream {
+            let raw = tokio::select! {
+                c = body.collect() => c.map_err(|e| EviternError::Runtime(format!("read: {e}")))?.to_bytes(),
+                () = wait_dl(&mut dl_rx) => return Err(EviternError::DeadlineExceeded("read timeout".into())),
             };
-            let wall_s = started.elapsed().as_secs_f64();
-            parse_non_stream_json(&body_text, provider.protocol, role, wall_s, status)
+            return parse_non_stream(
+                &String::from_utf8_lossy(&raw),
+                prov.protocol,
+                role,
+                started.elapsed().as_secs_f64(),
+                status,
+            );
         }
+        stream_response(body, prov.protocol, role, started, &mut dl_rx, status).await
     }
 
-    pub async fn poll_usage_quota(
+    pub fn build_openai_payload(
         &self,
-        provider: &ProviderConfig,
-        api_key: Option<&str>,
-    ) -> Result<Option<UsageQuota>> {
-        let Some(ref endpoint) = provider.usage_endpoint else {
-            return Ok(None);
-        };
-        let url = if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
-            endpoint.clone()
-        } else {
-            format!(
-                "{}/{}",
-                provider.base_url.trim_end_matches('/'),
-                endpoint.trim_start_matches('/')
-            )
-        };
-        let headers = build_headers(provider, api_key)?;
-        let resp = self
-            .client
-            .get(&url)
-            .headers(headers)
-            .send()
-            .await
-            .map_err(|e| EviternError::Runtime(format!("usage poll failed: {e}")))?;
-        if !resp.status().is_success() {
-            return Ok(None);
-        }
-        let raw: serde_json::Value = resp
-            .json()
-            .await
-            .map_err(|e| EviternError::Runtime(format!("usage JSON parse failed: {e}")))?;
-        let remaining_usd = raw
-            .get("remaining_usd")
-            .or_else(|| raw.get("remaining"))
-            .and_then(serde_json::Value::as_f64);
-        Ok(Some(UsageQuota { raw, remaining_usd }))
-    }
-
-    fn build_openai_payload(
-        &self,
-        provider: &ProviderConfig,
+        prov: &ProviderConfig,
         role: &RoleBinding,
-        guard: &ProviderProtocolGuard,
+        g: &ProviderProtocolGuard,
         req: &LlmRequest,
-    ) -> Result<(String, serde_json::Value)> {
-        let base = provider.base_url.trim_end_matches('/');
+    ) -> Result<(String, Value)> {
+        let base = prov.base_url.trim_end_matches('/');
         let url = if base.ends_with("/chat/completions") || base.ends_with("/systemone") {
-            base.to_owned()
+            base.into()
         } else {
             format!("{base}/chat/completions")
         };
-        let msgs: Vec<serde_json::Value> = req
+        let msgs: Vec<_> = req
             .messages
             .iter()
-            .map(|m| {
-                serde_json::json!({
-                    "role": m.role,
-                    "content": self.scrubber.scrub(&m.content),
-                })
-            })
+            .map(|m| json!({"role": m.role, "content": self.scrubber.scrub_cow(&m.content)}))
             .collect();
-        let kept_reasoning =
-            filter_reasoning_for_wire(&req.prior_reasoning, &role.provider, &role.model);
-        let mut body = serde_json::Map::new();
-        body.insert(
-            "model".to_owned(),
-            serde_json::Value::String(role.model.clone()),
-        );
-        body.insert("messages".to_owned(), serde_json::Value::Array(msgs));
-        if !kept_reasoning.is_empty() {
-            let sigs: Vec<serde_json::Value> = kept_reasoning
-                .iter()
-                .filter_map(|b| {
-                    b.opaque_signature
-                        .as_ref()
-                        .map(|s| serde_json::json!({"signature": s, "redacted": b.redacted}))
+        let mut b = json!({"model": role.model, "messages": msgs, "max_tokens": g.max_completion_tokens, "stream": req.stream});
+        if req.stream {
+            b["stream_options"] = json!({"include_usage": true});
+        }
+        let sigs: Vec<_> =
+            filter_reasoning_for_wire(&req.prior_reasoning, &role.provider, &role.model)
+                .into_iter()
+                .filter_map(|x| {
+                    x.opaque_signature
+                        .map(|s| json!({"signature": s, "redacted": x.redacted}))
                 })
                 .collect();
-            if !sigs.is_empty() {
-                body.insert(
-                    "reasoning_passthrough".to_owned(),
-                    serde_json::Value::Array(sigs),
-                );
-            }
+        if !sigs.is_empty() {
+            b["reasoning_passthrough"] = Value::Array(sigs);
         }
-        body.insert(
-            "max_tokens".to_owned(),
-            serde_json::Value::Number(serde_json::Number::from(guard.max_completion_tokens)),
-        );
-        body.insert("stream".to_owned(), serde_json::Value::Bool(req.stream));
-        if req.stream {
-            body.insert(
-                "stream_options".to_owned(),
-                serde_json::json!({"include_usage": true}),
-            );
+        if let Some(t) = &g.temperature {
+            b["temperature"] = json!(t);
         }
-        if let Some(t) = guard.temperature {
-            body.insert("temperature".to_owned(), serde_json::json!(t));
+        if let Some(tp) = &g.top_p {
+            b["top_p"] = json!(tp);
         }
-        if let Some(tp) = guard.top_p {
-            body.insert("top_p".to_owned(), serde_json::json!(tp));
+        if let Some(e) = g.reasoning_effort {
+            b["reasoning_effort"] = json!(e.as_wire_str());
         }
-        if let Some(eff) = guard.reasoning_effort {
-            body.insert(
-                "reasoning_effort".to_owned(),
-                serde_json::Value::String(eff.as_wire_str().to_owned()),
-            );
+        if let Some(k) = &req.prompt_cache_key {
+            b["prompt_cache_key"] = json!(k);
         }
-        if let Some(ref key) = req.prompt_cache_key {
-            body.insert(
-                "prompt_cache_key".to_owned(),
-                serde_json::Value::String(key.clone()),
-            );
+        if let Some(tl) = &req.tools {
+            b["tools"] = tl.clone();
         }
-        if let Some(ref tools) = req.tools {
-            body.insert("tools".to_owned(), tools.clone());
-        }
-        Ok((url, serde_json::Value::Object(body)))
+        Ok((url, b))
     }
 
-    fn build_anthropic_payload(
+    pub fn build_anthropic_payload(
         &self,
-        provider: &ProviderConfig,
+        prov: &ProviderConfig,
         role: &RoleBinding,
-        guard: &ProviderProtocolGuard,
+        g: &ProviderProtocolGuard,
         req: &LlmRequest,
-    ) -> Result<(String, serde_json::Value)> {
-        let base = provider.base_url.trim_end_matches('/');
+    ) -> Result<(String, Value)> {
+        let base = prov.base_url.trim_end_matches('/');
         let url = if base.ends_with("/messages") {
-            base.to_owned()
+            base.into()
         } else {
             format!("{base}/messages")
         };
-        let kept_reasoning =
-            filter_reasoning_for_wire(&req.prior_reasoning, &role.provider, &role.model);
-        let mut system_blocks = Vec::new();
-        let mut conv_msgs = Vec::new();
-        for m in &req.messages {
-            let clean = self.scrubber.scrub(&m.content);
+        let kept = filter_reasoning_for_wire(&req.prior_reasoning, &role.provider, &role.model);
+        let last_asst = req.messages.iter().rposition(|m| m.role == "assistant");
+        let (mut sys, mut conv) = (Vec::new(), Vec::new());
+        for (i, m) in req.messages.iter().enumerate() {
+            let cl = self.scrubber.scrub(&m.content);
             if m.role == "system" {
-                system_blocks.push(serde_json::json!({
-                    "type": "text",
-                    "text": clean,
-                    "cache_control": { "type": "ephemeral" }
-                }));
-            } else if m.role == "assistant" && !kept_reasoning.is_empty() {
-                let mut content_blocks = Vec::new();
-                for rb in &kept_reasoning {
-                    if rb.redacted {
-                        if let Some(ref sig) = rb.opaque_signature {
-                            content_blocks.push(
-                                serde_json::json!({"type": "redacted_thinking", "data": sig}),
-                            );
-                        }
-                    } else if let Some(ref txt) = rb.plaintext {
-                        let mut blk = serde_json::json!({"type": "thinking", "thinking": txt});
-                        if let Some(ref sig) = rb.opaque_signature {
-                            blk["signature"] = serde_json::Value::String(sig.clone());
-                        }
-                        content_blocks.push(blk);
-                    }
-                }
-                content_blocks.push(serde_json::json!({"type": "text", "text": clean}));
-                conv_msgs.push(serde_json::json!({
-                    "role": m.role,
-                    "content": content_blocks
-                }));
+                sys.push(
+                    json!({"type": "text", "text": cl, "cache_control": {"type": "ephemeral"}}),
+                );
+            } else if Some(i) == last_asst && !kept.is_empty() {
+                let mut blks: Vec<_> = kept.iter().filter_map(|rb| {
+                    if rb.redacted { Some(json!({"type": "redacted_thinking", "data": rb.opaque_signature.clone().unwrap_or_default()})) }
+                    else { rb.plaintext.as_ref().map(|t| { let mut o = json!({"type": "thinking", "thinking": t}); if let Some(s) = &rb.opaque_signature { o["signature"] = json!(s); } o }) }
+                }).collect();
+                blks.push(json!({"type": "text", "text": cl}));
+                conv.push(json!({"role": m.role, "content": blks}));
             } else {
-                conv_msgs.push(serde_json::json!({
-                    "role": m.role,
-                    "content": clean
-                }));
+                conv.push(json!({"role": m.role, "content": cl}));
             }
         }
-        let mut body = serde_json::Map::new();
-        body.insert(
-            "model".to_owned(),
-            serde_json::Value::String(role.model.clone()),
-        );
-        body.insert(
-            "max_tokens".to_owned(),
-            serde_json::Value::Number(serde_json::Number::from(guard.max_completion_tokens)),
-        );
-        if !system_blocks.is_empty() {
-            body.insert("system".to_owned(), serde_json::Value::Array(system_blocks));
+        let mut b = json!({"model": role.model, "max_tokens": g.max_completion_tokens, "messages": conv, "stream": req.stream});
+        if !sys.is_empty() {
+            b["system"] = Value::Array(sys);
         }
-        body.insert("messages".to_owned(), serde_json::Value::Array(conv_msgs));
-        body.insert("stream".to_owned(), serde_json::Value::Bool(req.stream));
-        if let Some(t) = guard.temperature {
-            body.insert("temperature".to_owned(), serde_json::json!(t));
+        if let Some(t) = &g.temperature {
+            b["temperature"] = json!(t);
         }
-        if let Some(tp) = guard.top_p {
-            body.insert("top_p".to_owned(), serde_json::json!(tp));
+        if let Some(tp) = &g.top_p {
+            b["top_p"] = json!(tp);
         }
-        if let Some(ref tools) = req.tools {
-            body.insert("tools".to_owned(), tools.clone());
+        if let Some(tl) = &req.tools {
+            b["tools"] = tl.clone();
         }
-        if let Some(eff) = guard.reasoning_effort {
-            let budget = match eff {
+        if let Some(eff) = g.reasoning_effort
+            && g.max_completion_tokens > 1_024
+        {
+            let des = match eff {
                 ReasoningEffort::Low => 1_024,
                 ReasoningEffort::Medium => 4_096,
                 ReasoningEffort::High => 8_192,
                 ReasoningEffort::XHigh => 16_384,
                 ReasoningEffort::Max => 32_768,
-            }
-            .min(guard.max_completion_tokens.saturating_sub(256).max(1_024));
-            body.insert(
-                "thinking".to_owned(),
-                serde_json::json!({"type": "enabled", "budget_tokens": budget}),
-            );
+            };
+            let bud = des
+                .min(g.max_completion_tokens.saturating_sub(256).max(1_024))
+                .min(g.max_completion_tokens - 1);
+            b["thinking"] = json!({"type": "enabled", "budget_tokens": bud});
         }
-        Ok((url, serde_json::Value::Object(body)))
+        Ok((url, b))
     }
+}
 
-    async fn read_sse_stream(
-        &self,
-        mut resp: reqwest::Response,
-        protocol: ProtocolFormat,
-        role: &RoleBinding,
-        started: Instant,
-        dl_rx: &mut Option<tokio::sync::watch::Receiver<bool>>,
-        status: u16,
-    ) -> Result<LlmResponse> {
-        let mut text = String::new();
-        let mut reasoning_text = String::new();
-        let mut opaque_sig: Option<String> = None;
-        let mut finish_reason: Option<String> = None;
-        let mut usage = TurnUsage {
-            prompt_tokens: 0,
-            cached_tokens: 0,
-            output_tokens: 0,
+fn build_http_req(
+    url: &str,
+    prov: &ProviderConfig,
+    api_key: Option<&str>,
+    payload: &Value,
+) -> Result<Request<Full<Bytes>>> {
+    let mut rb = Request::builder()
+        .method(Method::POST)
+        .uri(url)
+        .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+        .header(USER_AGENT, HeaderValue::from_static("evitern/0.1.0"));
+    if prov.protocol == ProtocolFormat::AnthropicCompatible {
+        rb = rb.header("anthropic-version", "2023-06-01");
+    }
+    if let Some(k) = api_key
+        && prov.auth_mode != AuthMode::None
+    {
+        rb = match (prov.protocol, prov.auth_mode) {
+            (ProtocolFormat::AnthropicCompatible, AuthMode::ApiKey) => rb.header("x-api-key", k),
+            _ => rb.header(AUTHORIZATION, format!("Bearer {k}")),
         };
-        let mut ttft_ms: Option<f64> = None;
-        let mut frame_tokens: Vec<(f64, u64)> = Vec::new();
-        let mut visible_tokens_est: u64 = 0;
-        let mut reasoning_tokens_reported: u64 = 0;
-        let mut byte_buf: Vec<u8> = Vec::new();
+    }
+    for (k, v) in &prov.headers {
+        rb = rb.header(
+            HeaderName::from_bytes(k.as_bytes())
+                .map_err(|e| EviternError::Config(e.to_string()))?,
+            HeaderValue::from_str(v).map_err(|e| EviternError::Config(e.to_string()))?,
+        );
+    }
+    rb.body(Full::new(Bytes::from(serde_json::to_vec(payload)?)))
+        .map_err(|e| EviternError::Config(e.to_string()))
+}
 
-        loop {
-            let chunk_opt = tokio::select! {
-                c = resp.chunk() => c.map_err(|e| EviternError::Runtime(format!("sse chunk error: {e}")))?,
-                () = wait_deadline(dl_rx) => {
-                    return Err(EviternError::DeadlineExceeded("deadline expired mid-SSE stream".to_owned()));
+async fn stream_response(
+    mut body: hyper::body::Incoming,
+    proto: ProtocolFormat,
+    role: &RoleBinding,
+    started: Instant,
+    dl_rx: &mut Option<tokio::sync::watch::Receiver<bool>>,
+    status: u16,
+) -> Result<LlmResponse> {
+    let (mut text, mut rtxt, mut sig, mut fr) = (String::new(), String::new(), None, None);
+    let (mut usage, mut ttft, mut frames, mut vis_est, mut rtok) =
+        (TurnUsage::default(), None, Vec::new(), 0u64, 0u64);
+    let mut framer = SseCursorFramer::default();
+    let mut on_data = |data: &str| {
+        let Ok(v) = serde_json::from_str::<Value>(data) else {
+            return;
+        };
+        let now_s = started.elapsed().as_secs_f64();
+        let mut push_vis = |s: &str| {
+            if !s.is_empty() {
+                ttft.get_or_insert(now_s * 1_000.0);
+                text.push_str(s);
+                let est = (s.len().div_ceil(4) as u64).max(1);
+                vis_est = vis_est.saturating_add(est);
+                frames.push((now_s, est));
+            }
+        };
+        if proto == ProtocolFormat::OpenAiCompatible {
+            if let Some(ch) = v.get("choices").and_then(|c| c.get(0)) {
+                if let Some(f) = jstr(ch, "finish_reason") {
+                    fr = Some(f.into());
                 }
-            };
-            let Some(chunk) = chunk_opt else {
-                break;
-            };
-            byte_buf.extend_from_slice(&chunk);
-            while let Some(nl) = byte_buf.iter().position(|&b| b == b'\n') {
-                let raw_bytes: Vec<u8> = byte_buf.drain(..=nl).collect();
-                let raw_line = String::from_utf8_lossy(&raw_bytes).trim().to_owned();
-                let Some(data) = raw_line.strip_prefix("data:") else {
-                    continue;
-                };
-                let data = data.trim();
-                if data.is_empty() || data == "[DONE]" {
-                    continue;
-                }
-                let Ok(val) = serde_json::from_str::<serde_json::Value>(data) else {
-                    continue;
-                };
-                let elapsed_s = started.elapsed().as_secs_f64();
-                match protocol {
-                    ProtocolFormat::OpenAiCompatible => {
-                        if let Some(choice) = val.get("choices").and_then(|c| c.get(0)) {
-                            if let Some(fr) = choice.get("finish_reason").and_then(|v| v.as_str()) {
-                                finish_reason = Some(fr.to_owned());
-                            }
-                            if let Some(delta) = choice.get("delta") {
-                                if let Some(tok) = delta.get("content").and_then(|v| v.as_str())
-                                    && !tok.is_empty()
-                                {
-                                    if ttft_ms.is_none() {
-                                        ttft_ms = Some(elapsed_s * 1_000.0);
-                                    }
-                                    text.push_str(tok);
-                                    let est = (tok.len().div_ceil(4) as u64).max(1);
-                                    visible_tokens_est = visible_tokens_est.saturating_add(est);
-                                    frame_tokens.push((elapsed_s, est));
-                                }
-                                if let Some(rt) = delta
-                                    .get("reasoning_content")
-                                    .or_else(|| delta.get("reasoning"))
-                                    .and_then(|v| v.as_str())
-                                {
-                                    reasoning_text.push_str(rt);
-                                }
-                                if let Some(sig) =
-                                    delta.get("reasoning_signature").and_then(|v| v.as_str())
-                                {
-                                    opaque_sig = Some(sig.to_owned());
-                                }
-                            }
-                        }
-                        if let Some(u) = val.get("usage")
-                            && u.is_object()
-                        {
-                            extract_usage_into(u, &mut usage, &mut reasoning_tokens_reported);
-                        }
+                if let Some(d) = ch.get("delta") {
+                    if let Some(rc) = jstr(d, "reasoning_content").or_else(|| jstr(d, "reasoning"))
+                    {
+                        rtxt.push_str(rc);
                     }
-                    ProtocolFormat::AnthropicCompatible => {
-                        if let Some(delta) = val.get("delta") {
-                            if let Some(tok) = delta.get("text").and_then(|v| v.as_str())
-                                && !tok.is_empty()
-                            {
-                                if ttft_ms.is_none() {
-                                    ttft_ms = Some(elapsed_s * 1_000.0);
-                                }
-                                text.push_str(tok);
-                                let est = (tok.len().div_ceil(4) as u64).max(1);
-                                visible_tokens_est = visible_tokens_est.saturating_add(est);
-                                frame_tokens.push((elapsed_s, est));
-                            }
-                            if let Some(rt) = delta.get("thinking").and_then(|v| v.as_str()) {
-                                reasoning_text.push_str(rt);
-                            }
-                            if let Some(sig) = delta.get("signature").and_then(|v| v.as_str()) {
-                                opaque_sig = Some(sig.to_owned());
-                            }
-                        }
-                        if let Some(u) = val
-                            .get("usage")
-                            .or_else(|| val.get("message").and_then(|m| m.get("usage")))
-                        {
-                            extract_usage_into(u, &mut usage, &mut reasoning_tokens_reported);
-                        }
+                    if let Some(s) = jstr(d, "reasoning_signature") {
+                        sig = Some(s.into());
+                    }
+                    if let Some(c) = jstr(d, "content") {
+                        push_vis(c);
                     }
                 }
             }
-        }
-
-        let wall_s = started.elapsed().as_secs_f64();
-        // Strictly visible output tokens: exclude hidden reasoning tokens (H-7).
-        let reported_visible = if usage.output_tokens > 0 {
-            if reasoning_tokens_reported > 0 {
-                usage
-                    .output_tokens
-                    .saturating_sub(reasoning_tokens_reported)
-            } else if !reasoning_text.is_empty() {
-                visible_tokens_est.min(usage.output_tokens)
-            } else {
-                usage.output_tokens
+            if let Some(u) = v.get("usage").filter(|u| !u.is_null()) {
+                let (tu, rt) = parse_oai_usage(u);
+                usage = tu;
+                rtok = rt;
             }
         } else {
-            visible_tokens_est
-        };
-        // Proportionally rescale frame_tokens when provider reported visible count differs from estimate.
-        if visible_tokens_est > 0 && reported_visible != visible_tokens_est {
-            let scale = reported_visible as f64 / visible_tokens_est as f64;
-            for (_, tok) in &mut frame_tokens {
-                *tok = ((*tok as f64) * scale).round().max(1.0) as u64;
+            if let Some(d) = v.get("delta") {
+                if let Some(t) = jstr(d, "text") {
+                    push_vis(t);
+                }
+                if let Some(th) = jstr(d, "thinking") {
+                    rtxt.push_str(th);
+                }
+                if let Some(s) = jstr(d, "signature") {
+                    sig = Some(s.into());
+                }
+                if let Some(sr) = jstr(d, "stop_reason") {
+                    fr = Some(sr.into());
+                }
+            }
+            if let Some(u) = v
+                .get("usage")
+                .or_else(|| v.get("message").and_then(|m| m.get("usage")))
+            {
+                let (p, c, o) = parse_anth_usage(u);
+                if p > 0 {
+                    usage.prompt_tokens = p;
+                }
+                if c > 0 {
+                    usage.cached_tokens = c;
+                }
+                if o > 0 {
+                    usage.output_tokens = o;
+                }
             }
         }
-        let throughput = ThroughputMetrics::from_sse_frames(
-            ttft_ms.unwrap_or(wall_s * 1_000.0),
+    };
+    while let Some(frame) = tokio::select! { f = body.frame() => f, () = wait_dl(dl_rx) => return Err(EviternError::DeadlineExceeded("SSE timeout".into())) }
+    {
+        if let Ok(data) = frame
+            .map_err(|e| EviternError::Runtime(format!("sse: {e}")))?
+            .into_data()
+        {
+            framer.push_chunk(&data, &mut on_data);
+        }
+    }
+    framer.finish(&mut on_data);
+    let wall_s = started.elapsed().as_secs_f64();
+    let rep_vis = if usage.output_tokens > 0 {
+        usage.output_tokens.saturating_sub(rtok)
+    } else {
+        vis_est
+    };
+    if rep_vis > 0 && vis_est > 0 {
+        rescale_frame_tokens(&mut frames, rep_vis);
+    }
+    Ok(finalize_resp(
+        text,
+        rtxt,
+        sig,
+        usage,
+        compute_throughput(ttft.unwrap_or(wall_s * 1_000.0), wall_s, rep_vis, &frames),
+        fr,
+        role,
+        status,
+    ))
+}
+
+fn parse_non_stream(
+    raw: &str,
+    proto: ProtocolFormat,
+    role: &RoleBinding,
+    wall_s: f64,
+    status: u16,
+) -> Result<LlmResponse> {
+    let v: Value = serde_json::from_str(raw)?;
+    let (mut text, mut rtxt, mut fr, mut usage, mut rtok) = (
+        String::new(),
+        String::new(),
+        None,
+        TurnUsage::default(),
+        0u64,
+    );
+    if proto == ProtocolFormat::OpenAiCompatible {
+        if let Some(ch) = v.get("choices").and_then(|c| c.get(0)) {
+            fr = jstr(ch, "finish_reason").map(Into::into);
+            if let Some(m) = ch.get("message") {
+                if let Some(c) = jstr(m, "content") {
+                    text = c.into();
+                }
+                if let Some(rc) = jstr(m, "reasoning_content").or_else(|| jstr(m, "reasoning")) {
+                    rtxt = rc.into();
+                }
+            }
+        }
+        if let Some(u) = v.get("usage") {
+            let (tu, rt) = parse_oai_usage(u);
+            usage = tu;
+            rtok = rt;
+        }
+    } else {
+        fr = jstr(&v, "stop_reason").map(Into::into);
+        for blk in v
+            .get("content")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            match jstr(blk, "type") {
+                Some("text") => {
+                    if let Some(t) = jstr(blk, "text") {
+                        text.push_str(t);
+                    }
+                }
+                Some("thinking") => {
+                    if let Some(t) = jstr(blk, "thinking") {
+                        rtxt.push_str(t);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(u) = v.get("usage") {
+            let (p, c, o) = parse_anth_usage(u);
+            usage = TurnUsage {
+                prompt_tokens: p,
+                cached_tokens: c,
+                output_tokens: o,
+            };
+        }
+    }
+    Ok(finalize_resp(
+        text,
+        rtxt,
+        None,
+        usage,
+        compute_throughput(
+            wall_s * 1_000.0,
             wall_s,
-            &frame_tokens,
-            reported_visible,
-        );
-        let mut reasoning_blocks = Vec::new();
-        if !reasoning_text.is_empty() || opaque_sig.is_some() {
-            reasoning_blocks.push(ReasoningBlock {
-                provider: role.provider.clone(),
-                model: role.model.clone(),
-                plaintext: if reasoning_text.is_empty() {
-                    None
-                } else {
-                    Some(reasoning_text)
-                },
-                opaque_signature: opaque_sig,
-                redacted: false,
-            });
-        }
-        Ok(LlmResponse {
-            text,
-            reasoning_blocks,
-            usage,
-            throughput,
-            finish_reason,
-            raw_status: status,
-        })
+            usage.output_tokens.saturating_sub(rtok),
+            &[],
+        ),
+        fr,
+        role,
+        status,
+    ))
+}
+
+#[expect(clippy::too_many_arguments, reason = "packs LlmResponse fields")]
+fn finalize_resp(
+    text: String,
+    rtxt: String,
+    sig: Option<String>,
+    usage: TurnUsage,
+    throughput: ThroughputMetrics,
+    finish_reason: Option<String>,
+    role: &RoleBinding,
+    raw_status: u16,
+) -> LlmResponse {
+    let reasoning = if !rtxt.is_empty() || sig.is_some() {
+        vec![ReasoningBlock {
+            provider: role.provider.clone(),
+            model: role.model.clone(),
+            plaintext: (!rtxt.is_empty()).then_some(rtxt),
+            opaque_signature: sig,
+            redacted: false,
+        }]
+    } else {
+        Vec::new()
+    };
+    LlmResponse {
+        text,
+        reasoning,
+        usage,
+        throughput,
+        finish_reason,
+        raw_status,
     }
 }
 
-fn build_headers(provider: &ProviderConfig, api_key: Option<&str>) -> Result<HeaderMap> {
-    let mut headers = HeaderMap::new();
-    if let Some(key) = api_key {
-        match provider.protocol {
-            ProtocolFormat::OpenAiCompatible => {
-                let hv = HeaderValue::from_str(&format!("Bearer {key}"))
-                    .map_err(|e| EviternError::Config(format!("invalid bearer token: {e}")))?;
-                headers.insert(AUTHORIZATION, hv);
-            }
-            ProtocolFormat::AnthropicCompatible => {
-                let hv = HeaderValue::from_str(key)
-                    .map_err(|e| EviternError::Config(format!("invalid api key: {e}")))?;
-                headers.insert(HeaderName::from_static("x-api-key"), hv);
-                headers.insert(
-                    HeaderName::from_static("anthropic-version"),
-                    HeaderValue::from_static("2023-06-01"),
-                );
-            }
-        }
-    }
-    for (k, v) in &provider.headers {
-        let name = HeaderName::from_bytes(k.as_bytes())
-            .map_err(|e| EviternError::Config(format!("invalid header name '{k}': {e}")))?;
-        let val = HeaderValue::from_str(v)
-            .map_err(|e| EviternError::Config(format!("invalid header value for '{k}': {e}")))?;
-        headers.insert(name, val);
-    }
-    Ok(headers)
+fn parse_oai_usage(u: &Value) -> (TurnUsage, u64) {
+    let c = u
+        .get("prompt_tokens_details")
+        .map_or(0, |d| ju64(d, "cached_tokens"))
+        .max(ju64(u, "cached_tokens"));
+    let r = u
+        .get("completion_tokens_details")
+        .map_or(0, |d| ju64(d, "reasoning_tokens"));
+    (
+        TurnUsage {
+            prompt_tokens: ju64(u, "prompt_tokens"),
+            cached_tokens: c,
+            output_tokens: ju64(u, "completion_tokens"),
+        },
+        r,
+    )
 }
 
-async fn wait_deadline(dl_rx: &mut Option<tokio::sync::watch::Receiver<bool>>) {
+fn parse_anth_usage(u: &Value) -> (u64, u64, u64) {
+    let (i, cr, cc) = (
+        ju64(u, "input_tokens"),
+        ju64(u, "cache_read_input_tokens"),
+        ju64(u, "cache_creation_input_tokens"),
+    );
+    (i + cr + cc, cr, ju64(u, "output_tokens"))
+}
+
+async fn wait_dl(dl_rx: &mut Option<tokio::sync::watch::Receiver<bool>>) {
     match dl_rx.as_mut() {
         Some(rx) => {
             while !*rx.borrow() {
@@ -578,155 +653,4 @@ async fn wait_deadline(dl_rx: &mut Option<tokio::sync::watch::Receiver<bool>>) {
         }
         None => std::future::pending::<()>().await,
     }
-}
-
-fn extract_usage_into(u: &serde_json::Value, out: &mut TurnUsage, reasoning_tokens: &mut u64) {
-    if let Some(p) = u
-        .get("prompt_tokens")
-        .or_else(|| u.get("input_tokens"))
-        .and_then(serde_json::Value::as_u64)
-    {
-        out.prompt_tokens = p;
-    }
-    let cached = u
-        .get("prompt_tokens_details")
-        .and_then(|d| d.get("cached_tokens"))
-        .and_then(serde_json::Value::as_u64)
-        .or_else(|| {
-            u.get("cache_read_input_tokens")
-                .and_then(serde_json::Value::as_u64)
-        })
-        .or_else(|| u.get("cached_tokens").and_then(serde_json::Value::as_u64));
-    if let Some(c) = cached {
-        out.cached_tokens = c;
-    }
-    if let Some(o) = u
-        .get("completion_tokens")
-        .or_else(|| u.get("output_tokens"))
-        .and_then(serde_json::Value::as_u64)
-    {
-        out.output_tokens = o;
-    }
-    if let Some(rt) = u
-        .get("completion_tokens_details")
-        .and_then(|d| d.get("reasoning_tokens"))
-        .and_then(serde_json::Value::as_u64)
-    {
-        *reasoning_tokens = rt;
-    }
-}
-
-fn parse_non_stream_json(
-    body_text: &str,
-    protocol: ProtocolFormat,
-    role: &RoleBinding,
-    wall_s: f64,
-    status: u16,
-) -> Result<LlmResponse> {
-    let val: serde_json::Value = serde_json::from_str(body_text)?;
-    let mut usage = TurnUsage {
-        prompt_tokens: 0,
-        cached_tokens: 0,
-        output_tokens: 0,
-    };
-    let mut reasoning_tokens_reported: u64 = 0;
-    if let Some(u) = val.get("usage") {
-        extract_usage_into(u, &mut usage, &mut reasoning_tokens_reported);
-    }
-    let mut reasoning_blocks = Vec::new();
-    let (text, finish_reason) = match protocol {
-        ProtocolFormat::OpenAiCompatible => {
-            let choice = val.get("choices").and_then(|c| c.get(0));
-            let msg = choice.and_then(|c| c.get("message"));
-            let txt = msg
-                .and_then(|m| m.get("content"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("")
-                .to_owned();
-            if let Some(rt) = msg
-                .and_then(|m| m.get("reasoning_content").or_else(|| m.get("reasoning")))
-                .and_then(serde_json::Value::as_str)
-                && !rt.is_empty()
-            {
-                reasoning_blocks.push(ReasoningBlock {
-                    provider: role.provider.clone(),
-                    model: role.model.clone(),
-                    plaintext: Some(rt.to_owned()),
-                    opaque_signature: None,
-                    redacted: false,
-                });
-            }
-            let fr = choice
-                .and_then(|c| c.get("finish_reason"))
-                .and_then(serde_json::Value::as_str)
-                .map(ToOwned::to_owned);
-            (txt, fr)
-        }
-        ProtocolFormat::AnthropicCompatible => {
-            let mut txt = String::new();
-            if let Some(arr) = val.get("content").and_then(serde_json::Value::as_array) {
-                for item in arr {
-                    match item.get("type").and_then(serde_json::Value::as_str) {
-                        Some("text") => {
-                            if let Some(t) = item.get("text").and_then(serde_json::Value::as_str) {
-                                txt.push_str(t);
-                            }
-                        }
-                        Some("thinking") => {
-                            let t = item
-                                .get("thinking")
-                                .and_then(serde_json::Value::as_str)
-                                .map(ToOwned::to_owned);
-                            let sig = item
-                                .get("signature")
-                                .and_then(serde_json::Value::as_str)
-                                .map(ToOwned::to_owned);
-                            reasoning_blocks.push(ReasoningBlock {
-                                provider: role.provider.clone(),
-                                model: role.model.clone(),
-                                plaintext: t,
-                                opaque_signature: sig,
-                                redacted: false,
-                            });
-                        }
-                        Some("redacted_thinking") => {
-                            let sig = item
-                                .get("data")
-                                .and_then(serde_json::Value::as_str)
-                                .map(ToOwned::to_owned);
-                            reasoning_blocks.push(ReasoningBlock {
-                                provider: role.provider.clone(),
-                                model: role.model.clone(),
-                                plaintext: None,
-                                opaque_signature: sig,
-                                redacted: true,
-                            });
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            let fr = val
-                .get("stop_reason")
-                .and_then(serde_json::Value::as_str)
-                .map(ToOwned::to_owned);
-            (txt, fr)
-        }
-    };
-    let vis = if usage.output_tokens > 0 {
-        usage
-            .output_tokens
-            .saturating_sub(reasoning_tokens_reported)
-    } else {
-        text.len().div_ceil(4) as u64
-    };
-    let throughput = ThroughputMetrics::from_sse_frames(wall_s * 1_000.0, wall_s, &[], vis);
-    Ok(LlmResponse {
-        text,
-        reasoning_blocks,
-        usage,
-        throughput,
-        finish_reason,
-        raw_status: status,
-    })
 }

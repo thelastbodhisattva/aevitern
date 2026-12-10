@@ -79,14 +79,8 @@ jobs:
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
           echo "archive=evitern-${TAG}-${{ matrix.label }}.${{ matrix.archive_ext }}" >> "${GITHUB_OUTPUT}"
 
-      - name: Install Linux build dependencies (libclang for QuickJS bindgen)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libclang-dev clang
-
-      - name: Configure Windows LIBCLANG_PATH for QuickJS bindgen
-        if: runner.os == 'Windows'
+      - name: Configure Windows ARM64 LIBCLANG_PATH for QuickJS bindgen
+        if: matrix.label == 'windows-arm64'
         shell: pwsh
         run: |
           $llvmBin = "C:\Program Files\LLVM\bin"
@@ -98,9 +92,7 @@ jobs:
         if: matrix.cross_macos_intel
         shell: bash
         run: |
-          SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
           echo "MACOSX_DEPLOYMENT_TARGET=13.0" >> "${GITHUB_ENV}"
-          echo "BINDGEN_EXTRA_CLANG_ARGS=--target=x86_64-apple-darwin -isysroot ${SDK_PATH}" >> "${GITHUB_ENV}"
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
