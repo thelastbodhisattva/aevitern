@@ -1,47 +1,219 @@
 #!/usr/bin/env python3
-"""Runs TLC across all 6 aevitern TLA+ specifications at baseline and expanded finite bounds."""
-import asyncio
+"""Runs TLC across all aevitern TLA+ specifications (core baseline/expanded + hardened)."""
+import argparse
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TLA_DIR = ROOT / "specs" / "tla"
-TLC_JAR = Path.home() / "tools" / "tla2tools.jar"
 
+
+def find_tlc_jar() -> Path:
+    env_jar = os.environ.get("TLC_JAR")
+    if env_jar:
+        p = Path(env_jar)
+        if p.exists():
+            return p
+    candidates = [
+        Path.home() / "tools" / "tla2tools.jar",
+        Path.home() / ".local" / "tla" / "tla2tools.jar",
+    ]
+    for cand in candidates:
+        if cand.exists():
+            return cand
+    raise FileNotFoundError(
+        "tla2tools.jar not found in TLC_JAR, ~/tools/tla2tools.jar, or ~/.local/tla/tla2tools.jar"
+    )
+
+
+def find_java_bin() -> str:
+    env_home = os.environ.get("JAVA_HOME")
+    if env_home:
+        cand = Path(env_home) / "bin" / ("java.exe" if os.name == "nt" else "java")
+        if cand.exists():
+            return str(cand)
+    if os.name == "nt":
+        for root in [
+            Path(r"C:\Program Files\Eclipse Adoptium"),
+            Path(r"C:\Program Files\Java"),
+        ]:
+            if root.exists():
+                for jdk in sorted(root.glob("jdk*"), reverse=True):
+                    cand = jdk / "bin" / "java.exe"
+                    if cand.exists():
+                        return str(cand)
+    return "java"
+
+
+TLC_JAR = find_tlc_jar()
+JAVA_BIN = find_java_bin()
+
+# (spec_name, [(profile, cfg_name, cfg_content), ...])
 SPECS = [
     (
         "DurableStepLedger",
-        "SPECIFICATION Spec\nCONSTANTS\n  Calls = {c1, c2}\n  MaxReplays = 2\n  MaxWalCommits = 5\nINVARIANTS\n  TypeOK\n  NoDuplicateUnsafeEffect\n  UncertainNeverExecutesAgain\n  CasHeadBoundedByWal\n",
-        "SPECIFICATION Spec\nCONSTANTS\n  Calls = {c1, c2, c3}\n  MaxReplays = 3\n  MaxWalCommits = 7\nINVARIANTS\n  TypeOK\n  NoDuplicateUnsafeEffect\n  UncertainNeverExecutesAgain\n  CasHeadBoundedByWal\n",
+        [
+            (
+                "baseline",
+                "DurableStepLedger.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  Calls = {c1, c2}\n  MaxReplays = 2\n  MaxWalCommits = 5\nINVARIANTS\n  TypeOK\n  NoDuplicateUnsafeEffect\n  UncertainNeverExecutesAgain\n  CasHeadBoundedByWal\n",
+            ),
+            (
+                "expanded",
+                "DurableStepLedger_expanded.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  Calls = {c1, c2, c3}\n  MaxReplays = 3\n  MaxWalCommits = 7\nINVARIANTS\n  TypeOK\n  NoDuplicateUnsafeEffect\n  UncertainNeverExecutesAgain\n  CasHeadBoundedByWal\n",
+            ),
+        ],
     ),
     (
         "OptChatSawtoothCache",
-        "SPECIFICATION Spec\nCONSTANTS\n  MaxTurns = 4\n  SoftWater = 2\n  HighWater = 4\n  LowWater = 2\n  LedgerCap = 2\nINVARIANTS\n  TypeOK\n  WorkingLedgerNeverLost\n  ZeroBlockingStalls\n  SawtoothBounded\n  EpochMonotonic\n",
-        "SPECIFICATION Spec\nCONSTANTS\n  MaxTurns = 7\n  SoftWater = 3\n  HighWater = 6\n  LowWater = 3\n  LedgerCap = 3\nINVARIANTS\n  TypeOK\n  WorkingLedgerNeverLost\n  ZeroBlockingStalls\n  SawtoothBounded\n  EpochMonotonic\n",
+        [
+            (
+                "baseline",
+                "OptChatSawtoothCache.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  MaxTurns = 4\n  SoftWater = 2\n  HighWater = 4\n  LowWater = 2\n  LedgerCap = 2\nINVARIANTS\n  TypeOK\n  WorkingLedgerNeverLost\n  ZeroBlockingStalls\n  SawtoothBounded\n  EpochMonotonic\n",
+            ),
+            (
+                "expanded",
+                "OptChatSawtoothCache_expanded.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  MaxTurns = 7\n  SoftWater = 3\n  HighWater = 6\n  LowWater = 3\n  LedgerCap = 3\nINVARIANTS\n  TypeOK\n  WorkingLedgerNeverLost\n  ZeroBlockingStalls\n  SawtoothBounded\n  EpochMonotonic\n",
+            ),
+        ],
     ),
     (
         "SnapshotDreamSwap",
-        "SPECIFICATION Spec\nCONSTANTS\n  MaxEpoch = 3\n  MaxEntries = 3\nINVARIANTS\n  TypeOK\n  ZeroMidWindowPrefixMutations\n  AppendOnlyProvenance\n  FrozenVersionBounded\n  StagedOnlyAfterDream\n",
-        "SPECIFICATION Spec\nCONSTANTS\n  MaxEpoch = 5\n  MaxEntries = 6\nINVARIANTS\n  TypeOK\n  ZeroMidWindowPrefixMutations\n  AppendOnlyProvenance\n  FrozenVersionBounded\n  StagedOnlyAfterDream\n",
+        [
+            (
+                "baseline",
+                "SnapshotDreamSwap.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  MaxEpoch = 3\n  MaxEntries = 3\nINVARIANTS\n  TypeOK\n  ZeroMidWindowPrefixMutations\n  AppendOnlyProvenance\n  FrozenVersionBounded\n  StagedOnlyAfterDream\n",
+            ),
+            (
+                "expanded",
+                "SnapshotDreamSwap_expanded.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  MaxEpoch = 5\n  MaxEntries = 6\nINVARIANTS\n  TypeOK\n  ZeroMidWindowPrefixMutations\n  AppendOnlyProvenance\n  FrozenVersionBounded\n  StagedOnlyAfterDream\n",
+            ),
+        ],
     ),
     (
         "StickyPoolGcd",
-        "SPECIFICATION Spec\nCONSTANTS\n  SlotCount = 2\n  MaxEpoch = 2\n  MaxSamples = 5\nINVARIANTS\n  TypeOK\n  KeyAnchoredToEpoch\n  NoMidEpochFlapping\n  LockedRequiresSupermajority\n",
-        "SPECIFICATION Spec\nCONSTANTS\n  SlotCount = 4\n  MaxEpoch = 3\n  MaxSamples = 8\nINVARIANTS\n  TypeOK\n  KeyAnchoredToEpoch\n  NoMidEpochFlapping\n  LockedRequiresSupermajority\n",
+        [
+            (
+                "baseline",
+                "StickyPoolGcd.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  SlotCount = 2\n  MaxEpoch = 2\n  MaxSamples = 5\nINVARIANTS\n  TypeOK\n  KeyAnchoredToEpoch\n  NoMidEpochFlapping\n  LockedRequiresSupermajority\n",
+            ),
+            (
+                "expanded",
+                "StickyPoolGcd_expanded.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  SlotCount = 4\n  MaxEpoch = 3\n  MaxSamples = 8\nINVARIANTS\n  TypeOK\n  KeyAnchoredToEpoch\n  NoMidEpochFlapping\n  LockedRequiresSupermajority\n",
+            ),
+        ],
     ),
     (
         "WorkspaceOrchestration",
-        "SPECIFICATION Spec\nCONSTANTS\n  Workers = {w1, w2}\n  Files = {f1, f2}\n  MaxHead = 2\nINVARIANTS\n  TypeOK\n  SingleFlightWarmup\n  ReadOnlyOnlyWhenWarm\n  DisjointActiveWriteSets\n",
-        "SPECIFICATION Spec\nCONSTANTS\n  Workers = {w1, w2, w3}\n  Files = {f1, f2, f3}\n  MaxHead = 3\nINVARIANTS\n  TypeOK\n  SingleFlightWarmup\n  ReadOnlyOnlyWhenWarm\n  DisjointActiveWriteSets\n",
+        [
+            (
+                "baseline",
+                "WorkspaceOrchestration.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  Workers = {w1, w2}\n  Files = {f1, f2}\n  MaxHead = 2\nINVARIANTS\n  TypeOK\n  SingleFlightWarmup\n  ReadOnlyOnlyWhenWarm\n  DisjointActiveWriteSets\n",
+            ),
+            (
+                "expanded",
+                "WorkspaceOrchestration_expanded.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  Workers = {w1, w2, w3}\n  Files = {f1, f2, f3}\n  MaxHead = 3\nINVARIANTS\n  TypeOK\n  SingleFlightWarmup\n  ReadOnlyOnlyWhenWarm\n  DisjointActiveWriteSets\n",
+            ),
+        ],
     ),
     (
         "TwoStageVerifierAndRoles",
-        "SPECIFICATION Spec\nCONSTANTS\n  MaxDepth = 1\n  MaxAttempts = 2\nINVARIANTS\n  TypeOK\n  ZeroFalseApprovals\n  StageBNeverRunsWithoutStageA\n  StageBNeverUsesBuilderProse\n  StrictDepthOneCap\n  ZeroOrphansOnTermination\n",
-        "SPECIFICATION Spec\nCONSTANTS\n  MaxDepth = 1\n  MaxAttempts = 5\nINVARIANTS\n  TypeOK\n  ZeroFalseApprovals\n  StageBNeverRunsWithoutStageA\n  StageBNeverUsesBuilderProse\n  StrictDepthOneCap\n  ZeroOrphansOnTermination\n",
+        [
+            (
+                "baseline",
+                "TwoStageVerifierAndRoles.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  MaxDepth = 1\n  MaxAttempts = 2\nINVARIANTS\n  TypeOK\n  ZeroFalseApprovals\n  StageBNeverRunsWithoutStageA\n  StageBNeverUsesBuilderProse\n  StrictDepthOneCap\n  ZeroOrphansOnTermination\n",
+            ),
+            (
+                "expanded",
+                "TwoStageVerifierAndRoles_expanded.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  MaxDepth = 1\n  MaxAttempts = 5\nINVARIANTS\n  TypeOK\n  ZeroFalseApprovals\n  StageBNeverRunsWithoutStageA\n  StageBNeverUsesBuilderProse\n  StrictDepthOneCap\n  ZeroOrphansOnTermination\n",
+            ),
+        ],
+    ),
+    (
+        "DurableStepLedgerHardened",
+        [
+            (
+                "hardened",
+                "DurableStepLedgerHardened.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  Calls = {c1, c2}\n  MaxReplays = 3\n  MaxWalCommits = 5\nINVARIANTS\n  TypeOK\n  NoDuplicateUnsafeEffect\n  UncertainOnlyForUnsafe\n  PendingHasZeroExecutions\n  CasHeadBoundedByWal\n",
+            ),
+        ],
+    ),
+    (
+        "PathConfinementAndLayerFs",
+        [
+            (
+                "hardened",
+                "PathConfinementAndLayerFs.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  Workers = {w1, w2}\n  CanonFiles = {f1, f2}\n  OutsideFiles = {ext1}\n  Allowlist = {f1}\n  MaxHead = 4\nINVARIANTS\n  TypeOK\n  NoSymlinkEscape\n  NoAllowlistEscape\n  ReadBeforeWriteHeld\n  Tier4CanonicalDisjointness\n",
+            ),
+        ],
+    ),
+    (
+        "WindowFreezeAndEpochSync",
+        [
+            (
+                "hardened",
+                "WindowFreezeAndEpochSync.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  MaxEpoch = 4\n  MaxClock = 6\n  Cooldown = 2\nINVARIANTS\n  TypeOK\n  ZeroMidWindowPrefixMutation\n  EpochLockstep\n  DreamCooldownPreserved\n",
+            ),
+        ],
+    ),
+    (
+        "SseFramingAndProtocolGuard",
+        [
+            (
+                "hardened",
+                "SseFramingAndProtocolGuard.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  MaxFrames = 4\n  MaxTurns = 3\n  Models = {m1, m2}\nINVARIANTS\n  TypeOK\n  NoDroppedFinalFrame\n  NoMultiTurnDuplication\n  NoCrossModelLeak\n  AnthropicBudgetStrictlyLessThanMax\n  NoForbiddenSamplingParams\n",
+            ),
+        ],
+    ),
+    (
+        "IncrementalPrefixCache",
+        [
+            (
+                "v030",
+                "IncrementalPrefixCache.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  MaxBlocks = 4\n  MaxBreakpoints = 4\n  MaxEpoch = 3\nINVARIANTS\n  TypeOK\n  MidstateMatchesFullPrefix\n  BreakpointsStrictlyMonotonic\n  BreakpointsWithinBounds\n  BreakpointsCapped\n  HeaderFrozenInEpoch\n",
+            ),
+        ],
+    ),
+    (
+        "CompressedCasRoundTrip",
+        [
+            (
+                "v030",
+                "CompressedCasRoundTrip.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  Blobs = {b1, b2}\n  MaxDecompressedSize = 3\nINVARIANTS\n  TypeOK\n  ValidBlobWithinCap\n  NoSilentCorruption\n  BombNeverAccepted\n",
+            ),
+        ],
+    ),
+    (
+        "TuiEpochLockstep",
+        [
+            (
+                "v030",
+                "TuiEpochLockstep.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  MaxEpoch = 3\n  MaxLines = 5\n  ViewportHeight = 2\n  MaxVer = 8\nINVARIANTS\n  TypeOK\n  AllEpochsInLockstep\n  ScrollWithinBounds\n  DirtyFlagNeverDropsMutation\n",
+            ),
+        ],
     ),
 ]
 
@@ -50,10 +222,11 @@ def run_tlc(spec_name: str, cfg_name: str, cfg_content: str, profile: str) -> di
     cfg_path = TLA_DIR / cfg_name
     cfg_path.write_text(cfg_content, encoding="utf-8")
     tla_path = TLA_DIR / f"{spec_name}.tla"
-    meta_dir = Path("/tmp") / f"tlc_meta_{spec_name}_{profile}"
+    meta_dir = Path(tempfile.gettempdir()) / f"tlc_meta_{spec_name}_{profile}"
     cmd = [
-        "java",
-        "-XX:+UseParallelGC",
+        JAVA_BIN,
+        "-Xmx512m",
+        "-XX:+UseSerialGC",
         "-cp",
         str(TLC_JAR),
         "tlc2.TLC",
@@ -74,7 +247,6 @@ def run_tlc(spec_name: str, cfg_name: str, cfg_content: str, profile: str) -> di
     generated = int(m_states.group(1)) if m_states else 0
     distinct = int(m_states.group(2)) if m_states else 0
     depth = int(m_depth.group(1)) if m_depth else 0
-    # Extract compact bounds string
     bounds_lines = []
     in_const = False
     for line in cfg_content.splitlines():
@@ -100,13 +272,26 @@ def run_tlc(spec_name: str, cfg_name: str, cfg_content: str, profile: str) -> di
 
 
 def main() -> int:
-    records = []
-    for name, base_cfg, exp_cfg in SPECS:
-        records.append(run_tlc(name, f"{name}.cfg", base_cfg, "baseline"))
-        records.append(run_tlc(name, f"{name}_expanded.cfg", exp_cfg, "expanded"))
+    parser = argparse.ArgumentParser(description="Run TLC across all aevitern TLA+ specs.")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=ROOT / "specs" / "tla" / "tlc-results.json",
+        help="Path to write JSON results.",
+    )
+    args = parser.parse_args()
 
-    out_path = ROOT / "specs" / "tla" / "tlc-results.json"
-    out_path.write_text(json.dumps(records, indent=2), encoding="utf-8")
+    records = []
+    for name, profiles in SPECS:
+        for profile, cfg_name, cfg_content in profiles:
+            records.append(run_tlc(name, cfg_name, cfg_content, profile))
+
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(records, indent=2), encoding="utf-8")
+    if args.output.resolve() != (ROOT / "specs" / "tla" / "tlc-results.json").resolve():
+        (ROOT / "specs" / "tla" / "tlc-results.json").write_text(
+            json.dumps(records, indent=2), encoding="utf-8"
+        )
     print(json.dumps(records, indent=2))
     all_ok = all(r["passed"] for r in records)
     return 0 if all_ok else 1

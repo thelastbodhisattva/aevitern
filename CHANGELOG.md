@@ -7,6 +7,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
+### Added
+- **Persistent KV-Cache & Swarm Stability Stack (`evitern-core`, `evitern-runtime`, `evitern-cli`):**
+  - `CodemodeEngine::read_files_batch_confined` (`tools.read_files_batch`) for Turn-1 S1-guided batch ingestion with canonical path deduplication, confinement, and secret scrubbing.
+  - `KvSpillDetector` / `KvSpillEvent` (`Cold`, `WarmHit`, `ReplicaSpill`, `PartialDrop`) wired into the Ratatui HUD (`[SPILL xN]` indicator).
+  - `AdaptiveSwarmThrottle` with closed-loop `next_wave(next_worker_idx, total_workers, stagger_ms)` dynamic per-wave re-slicing and `plan_staggered_waves`, isolating leader `0` and stepping concurrency down on replica spills before recovering after three consecutive `>= 90%` warm hits.
+  - `KvKeepAliveScheduler` + `LlmTransport::send_kv_keepalive` (`orchestration.kv_keepalive_interval_s`) for break-even-gated idle keep-alive heartbeats.
+  - Single-socket HTTP/1.1 per-session affinity (`affinity_clients` with true LRU eviction up to `MAX_AFFINITY_CLIENTS = 16`).
+  - `RequestEconomicsTracker` (`cost_per_success_usd`, `bytes_per_success`, `p50`/`p95` latency, `kv_hit_pct`) and `CostOptimalRouter` (`FlashFastPath` / `FrontierPrimary` / `FrontierEscalation`).
+- **Native System-1 Protocol (`ProtocolFormat::SystemOne`):**
+  - `LlmTransport::send_systemone`, `parse_systemone_response` (with `usage.opencode.tokens.*` fallback), `System1Client::decide`, and `--system1-protocol system_one` in `evitern init`.
+- **Zero-Dependency Compression & Zero-Alloc Fast Paths:**
+  - Pure-Rust LZ77/RLE CAS compression (`compress_blob` / `decompress_blob` with `AZ1\0` magic framing and 64 MiB bomb cap).
+  - `IncrementalPrefixHasher::digest_hex_buf` (`119 ns`, `0` allocs), `McpRegistry::tool_search_refs` / `tool_search_refs_into` (`2.78 µs`, `0` allocs), differential-delta `GcdDetector`, and TUI dirty-skip HUD rendering (`29 ns` idle).
+- **Formal Verification & Reproducible Benchmarks:**
+  - Three new TLA+ specifications (`IncrementalPrefixCache`, `CompressedCasRoundTrip`, `TuiEpochLockstep`), bringing formal coverage to **13 specs / 19 TLC runs (`343,430` generated / `98,895` distinct states, `0` violations)**.
+  - Compiled-Rust 5-model live heavy gauntlet (`crates/evitern-cli/examples/live_heavy_gauntlet.rs`) and `v0.4.0` KV-cache research paper (`docs/aevitern-v040-kv-cache-research-paper.pdf`).
+
+### Changed
+- **crates.io `0.4.0` Workspace Readiness:** Bumped root and member crates (`evitern-core`, `evitern-runtime`, `evitern-cli`) to `0.4.0` with `authors`, `readme`, per-crate `description`, `keywords`, `categories`, `rust-version = "1.89"`, dynamic `User-Agent` from `CARGO_PKG_VERSION`, and versioned workspace path dependencies.
+- **CI & Release Workflows:** Upgraded `.github/workflows/release.yml` artifact actions to Node.js 24 (`actions/upload-artifact@v6`, `actions/download-artifact@v8`) and consolidated macOS Apple Silicon + Intel builds onto a single `macos-15` runner to avoid `macos-latest` runner queue contention.
+- **Hot-Path Performance (Linux x64 WSL2, `results/v040/linux_wsl2/hotpath_linux_wsl2.json`):**
+  - `prefix_sha256_16k_incremental_buf`: **`119 ns`** (`0` allocs, `0 B` heap) — **728.6x** faster than v0.1.0 full hash.
+  - `mcp_bm25_search_refs_into_256`: **`2.78 µs`** (`0` allocs, `0 B`) — **458x** faster than v0.1.0.
+  - `optchat_push_200_msgs`: **`22.65 µs`** (`6` allocs) — **181.7x** faster and **6,328x** fewer allocs than v0.1.0.
+  - `scrubber_clean_64k_cow`: **`92.64 µs`** (`0` allocs, `0 B`) — **4.65x** faster than v0.1.0.
+  - `tui_hud_dirty_skip_120x40`: **`29 ns`** (`0` allocs) — **6,763x** faster than full HUD layout (`196.1 µs`).
+  - Deferred MCP schema bandwidth: **`234 B`** vs. `60,965 B` inline (**-99.62%** wire bytes).
+
+### Security
+- **Bundled SQLite Vulnerability Fix (`RUSTSEC-2026-0459` / `CVE-2026-119375`):** Upgraded `rusqlite` `0.35.0` -> `0.41.1` (`libsqlite3-sys 0.39.1`, bundled SQLite `3.54.1`), verified green in `rustsec/audit-check@v2`.
+- **Full 6-Layer Security Audit (`docs/security-audit-v040.md`):** Remediated and regression-tested all **26 findings** (`2` Critical, `13` High, `8` Medium, `3` Low — `SEC-01`..`SEC-26`):
+  - QuickJS IIFE global lockdown (`delete globalThis.__host_call` / `__console_log`, `Object.freeze` on `tools`/`models`/`console`), console/file/batch/pipe/SSE/HTTP body OOM caps, and `run_cmd` deletion + `.git` tampering detection.
+  - Child-process environment secret scrubbing (`scrub_child_env` in `run_isolated_command` and `StdioMcpClient::connect`).
+  - Windows reserved device name and NTFS Alternate Data Stream (ADS) rejection in `canonical_rel_path`.
+  - HTTPS-only credential enforcement, strict URL authority/IPv6/port validation, CRLF header-injection blocking, Stage-B prompt-injection delimiter hardening, CI `rustsec/audit-check@v2`, and `release.yml` tag regex validation + `env:` isolation.
+
+### Fixed
+- **38 Bugs Closed Across Two Pre-Release Swarm Bug Hunts (`BUG-C01..C08`, `BUG-R01..R10`, `BUG-U01..U11`, `BUG2-C01..C05`, `BUG2-R01..R03`, `BUG2-U01..U02`):**
+  - Fixed critical Unix `scripts/install.sh` `$(printf '\n')` check and `release.yml` `./evitern` archive member mismatch.
+  - Fixed SQLite cross-process `PRAGMA data_version` CAS cache coherency, lossless `AZ1\0` raw-payload wrapping, `OptChatEngine` merged-leaf overwrite + ancestor recomputation + `zoom(id, 0)` handling, `AdaptiveSwarmThrottle` malformed-serde clamping, and negative/non-finite float sanitization in `RequestEconomicsTracker`, `KvKeepAliveScheduler`, and `ProviderProtocolGuard`.
+  - Fixed OpenAI/Anthropic numeric `temperature`/`top_p` serialization, SystemOne nested `usage.opencode.tokens.*` extraction, `codemode.rs` trailing `//` comment evaluation and canonical `read_files_batch` dedup, `mcp_client.rs` oversized line draining, `verifier.rs` `git -c core.quotePath=false status --porcelain -uall -z` non-ASCII TOCTOU hashing, `System1Client` deadline-aware semaphore acquisition, and portable Windows/macOS/Linux `evitern chaos deadline`.
+
+### Verified
+- **Dual-Platform Parity:** **117/117** tests on Windows MSVC and **118/118** tests on Linux x64 WSL2 (`0` clippy warnings, `6,711` prod Rust LoC, `4.79 MiB` / `5,022,816 B` stripped Linux x64 binary with `0` OpenSSL/SQLite dyn deps, `3/3` live OS chaos suites passing on both Windows and Linux).
+- **Live Multi-Model Empirical Benchmarks:**
+  - 3-way Cost-Per-Success Hillclimb (`results/v040/final/live_cost_per_success.json`): **8/8 pass**, **-87.10%** `$/pass` and **-62.60%** wire bytes/pass vs. naive uncached frontier.
+  - 5-Model Heavy Live Gauntlet (`results/v040/final/live_heavy_5model_gauntlet.json`): **~5.1M live prompt tokens** over 8 real Rust files (`180,773 B`) across `jev-1.14`, `deepseek-v4.1-flash`, `glm-5.3-flash`, `subq-savant-1.4-free`, and `muse-ember-1.1` — **100%** deterministic symbol-audit accuracy across all phases, **98.81%–99.73%** warm KV hit with **0** spills in 16-turn sessions.
+
 ## [0.2.0] - 2026-12-10
 
 ### Changed

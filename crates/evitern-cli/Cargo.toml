@@ -4,6 +4,14 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+authors.workspace = true
+readme.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/evitern-cli"
+description = "Minimalist, KV-cache-optimal, crash-durable Rust TUI coding-agent harness CLI (evitern)"
+keywords = ["ai-agent", "coding-agent", "kv-cache", "tui", "cli"]
+categories = ["command-line-utilities", "development-tools"]
 
 [[bin]]
 name = "evitern"
@@ -15,8 +23,8 @@ workspace = true
 [dependencies]
 clap.workspace = true
 crossterm.workspace = true
-evitern-core = { path = "../evitern-core" }
-evitern-runtime = { path = "../evitern-runtime" }
+evitern-core.workspace = true
+evitern-runtime.workspace = true
 ratatui.workspace = true
 serde.workspace = true
 serde_json.workspace = true

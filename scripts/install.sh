@@ -17,6 +17,14 @@ case "$REPO" in
         exit 1
         ;;
 esac
+if ! printf '%s' "$REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
+    echo "Error: invalid EVITERN_REPO '${REPO}' (expected '<owner>/<repo>')." >&2
+    exit 1
+fi
+if printf '%s' "$INSTALL_DIR" | LC_ALL=C grep -q '[[:cntrl:]"'\''`$;|&()]'; then
+    echo "Error: EVITERN_INSTALL_DIR contains unsafe shell characters." >&2
+    exit 1
+fi
 
 need_cmd() {
     if ! command -v "$1" >/dev/null 2>&1; then
@@ -69,6 +77,10 @@ case "$VERSION" in
         fi
         ;;
 esac
+if ! printf '%s' "$VERSION" | grep -Eq '^v?[0-9A-Za-z._-]+$'; then
+    echo "Error: invalid EVITERN_VERSION '${VERSION}'." >&2
+    exit 1
+fi
 
 ARCHIVE="evitern-${VERSION}-${PLATFORM}.tar.gz"
 BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
@@ -105,7 +117,12 @@ if [ "$ACTUAL_HASH" != "$EXPECTED_HASH" ]; then
     exit 1
 fi
 
-tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}"
+tar -xzf "${TMP_DIR}/${ARCHIVE}" --no-same-owner -C "${TMP_DIR}" evitern 2>/dev/null \
+    || tar -xzf "${TMP_DIR}/${ARCHIVE}" --no-same-owner -C "${TMP_DIR}" ./evitern
+if [ ! -f "${TMP_DIR}/evitern" ] || [ -L "${TMP_DIR}/evitern" ]; then
+    echo "Error: extracted evitern entry is not a regular file." >&2
+    exit 1
+fi
 mkdir -p "${INSTALL_DIR}"
 mv "${TMP_DIR}/evitern" "${INSTALL_DIR}/evitern"
 chmod 0755 "${INSTALL_DIR}/evitern"

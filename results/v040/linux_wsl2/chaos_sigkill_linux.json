@@ -1,0 +1,8 @@
+{
+  "iterations": 50,
+  "duplicate_non_idempotent_effects": 0,
+  "sqlite_integrity_failures": 0,
+  "prefix_sha256_mismatches": 0,
+  "uncertain_settled": 50,
+  "elapsed_ms": 790
+}

@@ -273,3 +273,120 @@
   2. `Config::validate_structure` (`config.rs:170-217`) allows empty `base_url` and `max_output_tokens = Some(0)` (producing `max_tokens: 0` on the wire).
   3. `anti_inversion_warnings` (`config.rs:277-285`) compares only `input_cost_per_million`, missing inverted `output_cost_per_million` or `cached_input_cost_per_million`.
 - **Fix Guidance:** Loop reading JSON-RPC lines until `parsed.get("id") == Some(&json!(id))` under `tokio::time::timeout`; validate non-empty `base_url` and `max_output_tokens >= Some(1)`; include output/cached cost ratios in `anti_inversion_warnings`.
+
+
+---
+
+## v0.3.0 Implicit Invariants (`INV-21` .. `INV-29`)
+
+Audited across `evitern-core`, `evitern-runtime`, and `evitern-cli` for the v0.3.0 optimization pass (incremental hashing, CAS compression, SWAR scrubbing/SSE, arena OptChat, cache breakpoints, break-even compaction, TUI dirty-flag/scroll/lockstep, and Windows+Unix parity).
+
+### `INV-21` — Incremental SHA-256 Midstate Equivalence
+- **Module:** `crates/evitern-core/src/kv_cache.rs` (`PromptEnvelope`, `IncrementalPrefixHasher`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv21_incremental_prefix_hasher_equivalence_and_guard_5k`, 5,000 seeded cases; TLA+ spec: `specs/tla/IncrementalPrefixCache.tla`)
+- **Statement:** Any cached/incremental SHA-256 midstate over `(tools_json, system_prompt, frozen_memory_view, sealed_optchat_blocks[..k])` must produce the exact same 64-hex digest as a fresh full `PromptEnvelope::prefix_sha256()` after any sequence of sealed-block appends, mid-window trailing-notice additions (`raw_followup`), or epoch transitions.
+
+### `INV-22` — Compressed CAS Lossless Round-Trip, BLAKE3 Integrity & Bomb Safety
+- **Module:** `crates/evitern-core/src/ledger.rs` (`compress_blob`, `decompress_blob`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv22_compressed_cas_roundtrip_integrity_and_bomb_safety_5k`, 5,000 seeded cases + 128 MiB bomb + truncated header; TLA+ spec: `specs/tla/CompressedCasRoundTrip.tla`). **Iteration 1 counterexample caught & fixed in Iteration 2:** `decompress_blob(b"AZ1\0\x01")` previously fell through to raw uncompressed bytes instead of returning `Err`.
+- **Statement:** Compressed CAS blobs must round-trip losslessly (`decompress(compress(b)) == b`), verify BLAKE3 content-address integrity on read, reject corrupted/truncated frames deterministically, and enforce a hard decompressed-size cap to prevent decompression bombs.
+
+### `INV-23` — SWAR Scrubber Bit-for-Bit Equivalence Across UTF-8, Overlapping Secrets & 64-Hex Hashes
+- **Module:** `crates/evitern-core/src/scrubber.rs` (`SecretScrubber`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv23_swar_scrubber_utf8_and_64hex_safety_5k`, 5,000 seeded cases)
+- **Statement:** Any SWAR/SIMD-accelerated `SecretScrubber::scrub_cow` must match the scalar reference byte-for-byte across arbitrary multi-byte UTF-8 strings, adjacent/overlapping secret patterns (JWT, Basic/Bearer, URL creds, PEM, KV, provider prefixes), and 64-hex SHA-256/BLAKE3 hashes (never corrupting 64-hex digests or ordinary identifiers).
+
+### `INV-24` — SWAR SSE Arbitrary Chunk-Split Invariance
+- **Module:** `crates/evitern-runtime/src/transport.rs` (`SseCursorFramer`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv24_swar_sse_utf8_crlf_and_all_chunk_sizes`, exhaustive `1..=N` chunk sizes + UTF-8 + CRLF/LF + EOF)
+- **Statement:** `SseCursorFramer` with SWAR newline scanning must emit the exact same sequence of `data:` payloads across every chunk size `1..=N`, mixed `\r\n`/`\n` line endings, multi-byte UTF-8 sequences split across chunk boundaries, `[DONE]` sentinels, and unterminated trailing EOF frames.
+
+### `INV-25` — Arena `OptChatEngine` Span & UTF-8 Bounds Safety
+- **Module:** `crates/evitern-core/src/optchat.rs` (`OptChatEngine`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv25_arena_optchat_utf8_and_span_bounds_5k`, 500 random UTF-8 trees + sawtooth merges)
+- **Statement:** Arena-backed `OptChatEngine` nodes must preserve valid UTF-8 char-boundary truncation (`<= MAX_NODE_BYTES`), monotonic non-overlapping view spans (`span_start <= span_last`), exact `view_bytes()` accounting, and zero out-of-bounds arena indices across arbitrary `push_message`, sawtooth merge, zoom, and epoch-swap sequences.
+
+### `INV-26` — Cache Breakpoint Monotonicity & Prefix-Invariance Guard
+- **Module:** `crates/evitern-core/src/kv_cache.rs` (`PrefixInvarianceGuard`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv21_incremental_prefix_hasher_equivalence_and_guard_5k`; TLA+ spec: `specs/tla/IncrementalPrefixCache.tla`)
+- **Statement:** Prompt cache breakpoints must be strictly monotonic in block/message index, capped at provider limits (e.g. `<= 4`), and must never mutate frozen prefix bytes within an epoch.
+
+### `INV-27` — Break-Even Compaction Monotonicity
+- **Module:** `crates/evitern-core/src/kv_cache.rs` (`should_compact_for_cost`), `crates/evitern-core/src/optchat.rs`
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv27_break_even_compaction_monotonicity_10k`, 10,000 seeded cases)
+- **Statement:** Break-even compaction decisions must be monotonic with respect to context length and expected remaining turns, never triggering compaction below `low_water_bytes` or when projected KV-cache rebuild cost exceeds projected savings.
+
+### `INV-28` — TUI Dirty-Flag, Scroll Bounds & `EpochCoordinator` Lockstep
+- **Module:** `crates/evitern-cli/src/tui.rs`, `crates/evitern-core/src/kv_cache.rs` (`EpochCoordinator`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv28_epoch_coordinator_lockstep`; TLA+ spec: `specs/tla/TuiEpochLockstep.tla`). **Iteration 1 counterexample caught & fixed in Iteration 2:** `EpochCoordinator::advance_all` previously left `MemoryEpochState::Frozen` at epoch 1 instead of calling `advance_epoch_lockstep(next_epoch)`.
+- **Statement:** TUI dirty-flag coalescing must mark dirty on every input/log/telemetry/resize mutation so no visible frame is dropped; scroll offset must always stay clamped within `0..=max_scroll` (even when `log_lines` shrinks or terminal resizes); `/compact` must advance all epoch-bearing components atomically.
+
+### `INV-29` — Cross-Platform Windows + Unix Path & Process-Tree Parity
+- **Module:** `crates/evitern-core/src/ledger.rs`, `crates/evitern-runtime/src/process.rs`
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv01_path_confinement_and_layerfs_aliasing_10k`, `prop_inv18_atomic_checkpoint_concurrent_unique_tmp`, `process::tests::deadline_kills_grandchild_process_tree_under_3s_with_zero_orphans`). **Iteration 2 Windows counterexample caught & fixed:** `atomic_write_solve_checkpoint` now retries Windows NTFS `ERROR_ACCESS_DENIED` on concurrent `fs::rename` and cleans up `.tmp` on error.
+- **Statement:** `canonical_rel_path` must reject Windows drive prefixes (`C:\`), UNC/device paths (`\\?\`), NUL bytes, and `..` components identically on Windows and Unix; `run_isolated_command` deadline cancellation must terminate all descendant processes with zero orphans on both platforms.
+
+### `INV-30` — Differential Delta-GCD Constant-Offset Lock & Harmonic Anti-Lock
+- **Module:** `crates/evitern-core/src/kv_cache.rs` (`GcdDetector`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv30_differential_delta_gcd_constant_offset_and_anti_harmonic_5k`, 5,000 seeded constant-offset streams + concrete `[244, 372, 1140, 3828]` live trace)
+- **Statement:** `GcdDetector` must lock `page_size = 128` on constant-offset provider streams (`offset + k * 128`, e.g. `[244, 372, 1140, 3828]`) via differential Delta-GCD while refusing to false-lock harmonics `> 256` on 512/1024-step progressions.
+
+### `INV-31` — `known_blobs` Dedup Cache & 512-Slot LZ77 Round-Trip / Bomb Safety
+- **Module:** `crates/evitern-core/src/ledger.rs` (`DurableStepLedger`, `compress_blob`, `decompress_blob`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv31_known_blobs_dedup_and_lz77_512_roundtrip_10k`, 10,000 seeded round-trip cases + 100 dedup CAS commits + bomb/truncation rejection)
+- **Statement:** The 1 KiB 512-slot LZ77 compressor with skip acceleration must round-trip losslessly across arbitrary repetitive, semi-repetitive, and random payloads; `known_blobs` dedup must preserve exact BLAKE3 content hashes and readable payloads; decompression bombs (`> 64 MiB`) and truncated headers must be rejected.
+
+### `INV-32` — Lazy-Head `SseCursorFramer` Chunk-Split & >4 KiB Compaction Invariance
+- **Module:** `crates/evitern-runtime/src/transport.rs` (`SseCursorFramer`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv32_lazy_head_sse_framer_compaction_and_chunk_invariance`, >10 KiB wire stream across 22 boundary chunk sizes including `4095/4096/4097` + 500 seeded random splits)
+- **Statement:** `SseCursorFramer` with lazy `head` cursor and `>= 4096` byte compaction must emit the exact same sequence of `data:` payloads across all fixed and variable chunk splits, CRLF/LF endings, multi-byte UTF-8, `[DONE]` sentinels, and unterminated EOF frames.
+
+### `INV-33` — `tool_search_refs` Exact Parity & Streaming `canonical_json_string` Determinism
+- **Module:** `crates/evitern-core/src/mcp.rs` (`McpRegistry::tool_search_refs`), `crates/evitern-core/src/kv_cache.rs` (`canonical_json_string`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv33_tool_search_refs_exact_parity_2k` + `prop_inv33_streaming_canonical_json_determinism_2k`, 2,000 seeded cases each)
+- **Statement:** `tool_search_refs` must match `tool_search` identically in result length, `(name, server)` ordering, and exact `f64` bit-level BM25 scores; streaming `canonical_json_string` must be byte-for-byte deterministic and idempotent across arbitrary nested JSON key permutations.
+
+### `INV-34` — `OptChatEngine` Incremental `cur_view_bytes` Exact Parity
+- **Module:** `crates/evitern-core/src/optchat.rs` (`OptChatEngine::view_bytes`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv34_optchat_incremental_view_bytes_exact_parity_5k`, 500 seeded random push/merge/swap sequences)
+- **Statement:** `OptChatEngine::view_bytes()` (maintained incrementally in O(1) via `cur_view_bytes`) must equal the full recomputed sum `sum(node.len() + 16)` over `self.view` after every `push_message`, `maybe_sawtooth_merge`, and `swap_at_turn_boundary`.
+
+### `INV-35` — Fused 8-Byte SWAR `SecretScrubber` Parity Across 20,000 Cases
+- **Module:** `crates/evitern-core/src/scrubber.rs` (`SecretScrubber::scrub_cow`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv35_fused_swar_scrubber_20k`, 20,000 seeded cases, 0 counterexamples)
+- **Statement:** Single-pass fused 8-byte SWAR (`as_chunks::<8>()`) secret scrubbing must redact JWTs, Basic auth, URL credentials, PGP private key blocks, and OpenAI/GitHub provider tokens across arbitrary multi-byte UTF-8 prefixes while never falsely redacting 64-hex hashes or CamelCase identifiers, and must be idempotent (`scrub(scrub(s)) == scrub(s)`).
+
+### `INV-36` — `cas_head_cache` Rollback Consistency & Idempotent Identical-Hash Rewrite Parity
+- **Module:** `crates/evitern-core/src/ledger.rs` (`DurableStepLedger::commit_layerfs_patch`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv36_cas_head_cache_rollback_and_idempotent_rewrite_2k`, 2,000 seeded commit/rollback/rewrite steps, 0 counterexamples)
+- **Statement:** Failed transactions (`ReadBeforeWrite`, `ConflictPolicy::Refuse` on stale base hashes, `WritePathDenied`) must never poison `cas_head_cache`; idempotent identical-hash rewrites must still enforce `ReadBeforeWrite` and `ConflictPolicy::Refuse` accurately while preserving byte-for-byte parity with SQLite CAS storage.
+
+### `INV-37` — Zero-Copy Incoming-Chunk `SseCursorFramer` Chunk-Size Invariance
+- **Module:** `crates/evitern-runtime/src/transport.rs` (`SseCursorFramer::push_chunk`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv37_zero_copy_sse_framer_all_chunk_sizes_and_multiline_splits`, exhaustive `1..=N` chunk sizes + 2,000 seeded random variable-chunk splits, 0 counterexamples)
+- **Statement:** Zero-copy incoming-chunk framing (appending only up to first `\n` when `buf` is non-empty, then slicing `chunk` directly without `copy_within`) must emit the exact same sequence of `data:` payloads across every chunk size `1..=N`, mixed CRLF/LF endings, multi-byte UTF-8, `[DONE]` sentinels, partial-line splits spanning multiple chunks, and unterminated EOF frames.
+
+### `INV-38` — Flat-Tree `OptChatEngine`, `tool_search_refs_into`, `digest_hex_buf` & `GcdDetector::detected_offset` Parity
+- **Module:** `crates/evitern-core/src/{optchat.rs, mcp.rs, kv_cache.rs}`
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv38_flat_tree_optchat_and_tool_search_refs_into_2k` + `prop_inv38_incremental_prefix_digest_buf_and_gcd_offset_5k`, 0 counterexamples)
+- **Statement:** Flat-tree `OptChatEngine` with O(N) tombstone+retain sawtooth merge must maintain valid node lookups and exact `view_bytes()`; `tool_search_refs_into` must match `tool_search` identically in length, ordering, and `f64` score bits across buffer reuse; `IncrementalPrefixHasher::digest_hex_buf` must match `digest_hex` bit-for-bit; `GcdDetector::detected_offset` must return `None` before locking and exact `Some(offset)` once locked (e.g. `Some(116)` on `[244, 372, 1140, 3828]`).
+
+### `INV-39` — Confined Batch-Read Canonical Order, Dedup, Confinement (`INV-17`) & Secret Scrubbing (`INV-08`)
+- **Module:** `crates/evitern-runtime/src/codemode.rs` (`CodemodeEngine::read_files_batch_confined`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv39_batch_read_confined_sorted_dedup_confinement_and_scrubbing`, 200 seeded alias/truncation cases + path/symlink escape rejection, 0 counterexamples)
+- **Statement:** `read_files_batch_confined` must return canonicalized, deduplicated relative paths in deterministic sorted order, enforce workspace confinement and symlink/escape rejection (`INV-17`), scrub secrets via `SecretScrubber` (`INV-08`), and truncate at valid UTF-8 char boundaries `<= max_bytes_per_file`.
+
+### `INV-40` — `AdaptiveSwarmThrottle` & `plan_staggered_waves` Concurrency Cap & Coverage
+- **Module:** `crates/evitern-core/src/{kv_cache.rs, orchestrator.rs}` (`AdaptiveSwarmThrottle`, `plan_staggered_waves`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv40_adaptive_throttle_and_staggered_waves_5k`, 2,000 throttle timelines + 3,000 wave plans, 0 counterexamples)
+- **Statement:** `AdaptiveSwarmThrottle` must clamp initial concurrency to `1..=DEFAULT_REPLICA_SAFE_CONCURRENCY` (`3`), step down monotonically on `ReplicaSpill` (min `1`), and recover by `+1` only after 3 consecutive `WarmHit` turns with `hit_pct >= 90.0`; `plan_staggered_waves` must place single-flight leader `[(0, 0)]` in Wave 0, bound subsequent waves by `max_in_flight.max(1)` with exact intra-wave stagger `(pos as u64) * stagger_ms`, and cover `0..worker_count` exactly once.
+
+### `INV-41` — `KvKeepAliveScheduler` Break-Even Math, Cadence & Hard Ping Cap
+- **Module:** `crates/evitern-core/src/kv_cache.rs` (`KvKeepAliveScheduler`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv41_kv_keepalive_scheduler_5k`, 5,000 seeded random timelines, 0 counterexamples)
+- **Statement:** `KvKeepAliveScheduler::should_ping` must return `true` if and only if `interval_s > 0`, `pings_sent_this_idle() < max_pings_per_idle`, elapsed idle time `>= interval_s`, `prompt_tokens >= 256`, and break-even holds (`prompt_tokens * cached_m < prompt_tokens * in_m`).
+
+### `INV-42` — `KvSpillDetector` Accurate `Cold` / `WarmHit` / `ReplicaSpill` / `PartialDrop` Classification
+- **Module:** `crates/evitern-core/src/kv_cache.rs` (`KvSpillDetector`, `KvSpillEvent`)
+- **Status:** `VERIFIED_PROP_TEST` (`prop_inv42_kv_spill_detector_classification_5k`, 5,000 seeded random turn sequences, 0 counterexamples)
+- **Statement:** `KvSpillDetector::observe_turn` must classify Turn 1 (or `prev_prompt == 0`) as `Cold`, warm turns (`prompt_tokens >= 256` after prior warm turn) with `cached_tokens == 0` as `ReplicaSpill` (incrementing `spill_count` and `consecutive_spills`), warm turns with `hit_pct + 20.0 < prev_hit_pct` as `PartialDrop` (resetting `consecutive_spills`), and all other turns as `WarmHit { hit_pct }` (resetting `consecutive_spills`).

@@ -4,6 +4,14 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+authors.workspace = true
+readme.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/evitern-runtime"
+description = "Sandboxed QuickJS codemode, HTTP/1.1 keep-alive LLM/SystemOne transport, and two-stage verifier runtime for aevitern"
+keywords = ["ai-agent", "llm", "quickjs", "sse", "mcp"]
+categories = ["asynchronous", "development-tools"]
 
 [lints]
 workspace = true
@@ -11,7 +19,7 @@ workspace = true
 [dependencies]
 blake3.workspace = true
 bytes.workspace = true
-evitern-core = { path = "../evitern-core" }
+evitern-core.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true

@@ -19,6 +19,9 @@ $InstallDir = if ($env:EVITERN_INSTALL_DIR) { $env:EVITERN_INSTALL_DIR } else { 
 if ([string]::IsNullOrWhiteSpace($Repo) -or $Repo -like "*DEFAULT_REPO__*") {
     throw "EVITERN_REPO must be set to '<owner>/<repo>' when running install.ps1 directly from source."
 }
+if ($Repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
+    throw "Invalid EVITERN_REPO '$Repo' (expected '<owner>/<repo>')."
+}
 
 $ArchRaw = ""
 try {
@@ -40,6 +43,9 @@ if ([string]::IsNullOrWhiteSpace($Version) -or $Version -eq "latest" -or $Versio
     if ([string]::IsNullOrWhiteSpace($Version)) {
         throw "Could not resolve latest release tag for $Repo."
     }
+}
+if ($Version -notmatch '^v?[0-9A-Za-z._-]+$') {
+    throw "Invalid EVITERN_VERSION '$Version'."
 }
 
 $Archive = "evitern-$Version-$Platform.zip"

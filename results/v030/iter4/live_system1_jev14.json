@@ -1,0 +1,1021 @@
+{
+  "timestamp_utc": "2026-12-16T11:14:33Z",
+  "mode": "s1_only",
+  "system1_native_benchmark": {
+    "s1_model": "jev-1.14",
+    "s2_models": [
+      "muse-ember-1.1",
+      "s2-savant-1.4-free"
+    ],
+    "candidate_files": {
+      "scrubber.rs": 11824,
+      "ledger.rs": 37947,
+      "optchat.rs": 14200,
+      "mcp.rs": 16199,
+      "kv_cache.rs": 22471,
+      "transport.rs": 28284
+    },
+    "all6_context_chars": 131303,
+    "triage_5tasks": [
+      {
+        "task_id": "t1_scrubber",
+        "expected_file": "scrubber.rs",
+        "s1_selected_file": "scrubber.rs",
+        "triage_correct": true,
+        "s1_call": {
+          "status": 200,
+          "error": null,
+          "total_ms": 431.6,
+          "req_bytes": 7796,
+          "resp_bytes": 682,
+          "answers": {
+            "target_file": {
+              "type": "choice",
+              "choice": "scrubber.rs",
+              "confidence": 1,
+              "probabilities": {
+                "scrubber.rs": 1,
+                "ledger.rs": 0,
+                "optchat.rs": 0,
+                "mcp.rs": 0,
+                "kv_cache.rs": 0,
+                "transport.rs": 0
+              }
+            },
+            "routing_flags": {
+              "type": "noul",
+              "noul": 0.37
+            },
+            "match_confidence": {
+              "type": "score",
+              "score": 0,
+              "confidence": 1,
+              "legend": {
+                "0": "Direct symbol and implementation match between user_question and the selected file"
+              },
+              "probabilities": {
+                "0": 1
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 2491,
+            "output_tokens": 108,
+            "cache_read": 0,
+            "list_cost_usd": 0.00010462,
+            "raw_tokens": {
+              "input": 2491,
+              "output": 108,
+              "reasoning": 0,
+              "cache_read": 0,
+              "cache_write_5m": 0,
+              "cache_write_1h": 0
+            }
+          }
+        },
+        "s2_models": {
+          "muse-ember-1.1": {
+            "raw_all6": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 1931.7,
+              "total_ms": 1931.7,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 136417,
+              "resp_bytes": 3990,
+              "usage": {
+                "prompt_tokens": 34090,
+                "cached_tokens": 0,
+                "uncached_tokens": 34090,
+                "completion_tokens": 256,
+                "total_tokens": 34346
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.017429,
+              "actual_cached_usd": 0.017429,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s1_routed_single_file": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 1195.0,
+              "total_ms": 1195.0,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 12758,
+              "resp_bytes": 3987,
+              "usage": {
+                "prompt_tokens": 3840,
+                "cached_tokens": 0,
+                "uncached_tokens": 3840,
+                "completion_tokens": 256,
+                "total_tokens": 4096
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.002304,
+              "actual_cached_usd": 0.002304,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s2_prompt_token_reduction_pct": 88.74,
+            "wire_req_bytes_reduction_pct": 90.65,
+            "combined_s1_plus_s2_cost_usd": 0.0024086,
+            "raw_all6_cost_usd": 0.017429,
+            "total_cost_savings_pct": 86.18
+          },
+          "s2-savant-1.4-free": {
+            "raw_all6": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 12797.2,
+              "total_ms": 12797.2,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 136423,
+              "resp_bytes": 1001,
+              "usage": {
+                "prompt_tokens": 36835,
+                "cached_tokens": 0,
+                "uncached_tokens": 36835,
+                "completion_tokens": 256,
+                "total_tokens": 37091
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.0188015,
+              "actual_cached_usd": 0.0188015,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s1_routed_single_file": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 13161.0,
+              "total_ms": 13161.0,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 12764,
+              "resp_bytes": 998,
+              "usage": {
+                "prompt_tokens": 4058,
+                "cached_tokens": 0,
+                "uncached_tokens": 4058,
+                "completion_tokens": 256,
+                "total_tokens": 4314
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.002413,
+              "actual_cached_usd": 0.002413,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s2_prompt_token_reduction_pct": 88.98,
+            "wire_req_bytes_reduction_pct": 90.64,
+            "combined_s1_plus_s2_cost_usd": 0.0025176,
+            "raw_all6_cost_usd": 0.0188015,
+            "total_cost_savings_pct": 86.61
+          }
+        }
+      },
+      {
+        "task_id": "t2_ledger",
+        "expected_file": "ledger.rs",
+        "s1_selected_file": "ledger.rs",
+        "triage_correct": true,
+        "s1_call": {
+          "status": 200,
+          "error": null,
+          "total_ms": 387.7,
+          "req_bytes": 7788,
+          "resp_bytes": 680,
+          "answers": {
+            "target_file": {
+              "type": "choice",
+              "choice": "ledger.rs",
+              "confidence": 1,
+              "probabilities": {
+                "scrubber.rs": 0,
+                "ledger.rs": 1,
+                "optchat.rs": 0,
+                "mcp.rs": 0,
+                "kv_cache.rs": 0,
+                "transport.rs": 0
+              }
+            },
+            "routing_flags": {
+              "type": "noul",
+              "noul": 0.31
+            },
+            "match_confidence": {
+              "type": "score",
+              "score": 0,
+              "confidence": 1,
+              "legend": {
+                "0": "Direct symbol and implementation match between user_question and the selected file"
+              },
+              "probabilities": {
+                "0": 1
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 2490,
+            "output_tokens": 106,
+            "cache_read": 0,
+            "list_cost_usd": 0.00010458,
+            "raw_tokens": {
+              "input": 2490,
+              "output": 106,
+              "reasoning": 0,
+              "cache_read": 0,
+              "cache_write_5m": 0,
+              "cache_write_1h": 0
+            }
+          }
+        },
+        "s2_models": {
+          "muse-ember-1.1": {
+            "raw_all6": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 2126.8,
+              "total_ms": 2126.8,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 136409,
+              "resp_bytes": 3992,
+              "usage": {
+                "prompt_tokens": 34088,
+                "cached_tokens": 0,
+                "uncached_tokens": 34088,
+                "completion_tokens": 256,
+                "total_tokens": 34344
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.017428,
+              "actual_cached_usd": 0.017428,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s1_routed_single_file": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 1545.3,
+              "total_ms": 1545.3,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 39615,
+              "resp_bytes": 3989,
+              "usage": {
+                "prompt_tokens": 9416,
+                "cached_tokens": 0,
+                "uncached_tokens": 9416,
+                "completion_tokens": 256,
+                "total_tokens": 9672
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.005092,
+              "actual_cached_usd": 0.005092,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s2_prompt_token_reduction_pct": 72.38,
+            "wire_req_bytes_reduction_pct": 70.96,
+            "combined_s1_plus_s2_cost_usd": 0.0051966,
+            "raw_all6_cost_usd": 0.017428,
+            "total_cost_savings_pct": 70.18
+          },
+          "s2-savant-1.4-free": {
+            "raw_all6": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 10845.5,
+              "total_ms": 10845.5,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 136415,
+              "resp_bytes": 1001,
+              "usage": {
+                "prompt_tokens": 36838,
+                "cached_tokens": 0,
+                "uncached_tokens": 36838,
+                "completion_tokens": 256,
+                "total_tokens": 37094
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.018803,
+              "actual_cached_usd": 0.018803,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s1_routed_single_file": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 10887.5,
+              "total_ms": 10887.5,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 39621,
+              "resp_bytes": 1001,
+              "usage": {
+                "prompt_tokens": 10336,
+                "cached_tokens": 0,
+                "uncached_tokens": 10336,
+                "completion_tokens": 256,
+                "total_tokens": 10592
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.005552,
+              "actual_cached_usd": 0.005552,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s2_prompt_token_reduction_pct": 71.94,
+            "wire_req_bytes_reduction_pct": 70.96,
+            "combined_s1_plus_s2_cost_usd": 0.0056566,
+            "raw_all6_cost_usd": 0.018803,
+            "total_cost_savings_pct": 69.92
+          }
+        }
+      },
+      {
+        "task_id": "t3_optchat",
+        "expected_file": "optchat.rs",
+        "s1_selected_file": "optchat.rs",
+        "triage_correct": true,
+        "s1_call": {
+          "status": 200,
+          "error": null,
+          "total_ms": 406.1,
+          "req_bytes": 7794,
+          "resp_bytes": 690,
+          "answers": {
+            "target_file": {
+              "type": "choice",
+              "choice": "optchat.rs",
+              "confidence": 0.99,
+              "probabilities": {
+                "scrubber.rs": 0,
+                "ledger.rs": 0,
+                "optchat.rs": 0.99,
+                "mcp.rs": 0,
+                "kv_cache.rs": 0.01,
+                "transport.rs": 0
+              }
+            },
+            "routing_flags": {
+              "type": "noul",
+              "noul": 0.33
+            },
+            "match_confidence": {
+              "type": "score",
+              "score": 0,
+              "confidence": 1,
+              "legend": {
+                "0": "Direct symbol and implementation match between user_question and the selected file"
+              },
+              "probabilities": {
+                "0": 1
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 2489,
+            "output_tokens": 107,
+            "cache_read": 0,
+            "list_cost_usd": 0.00010454,
+            "raw_tokens": {
+              "input": 2489,
+              "output": 107,
+              "reasoning": 0,
+              "cache_read": 0,
+              "cache_write_5m": 0,
+              "cache_write_1h": 0
+            }
+          }
+        },
+        "s2_models": {
+          "muse-ember-1.1": {
+            "raw_all6": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 3061.0,
+              "total_ms": 3061.0,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 136415,
+              "resp_bytes": 3992,
+              "usage": {
+                "prompt_tokens": 34088,
+                "cached_tokens": 0,
+                "uncached_tokens": 34088,
+                "completion_tokens": 256,
+                "total_tokens": 34344
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.017428,
+              "actual_cached_usd": 0.017428,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s1_routed_single_file": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 3038.4,
+              "total_ms": 3038.4,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 15094,
+              "resp_bytes": 3989,
+              "usage": {
+                "prompt_tokens": 3663,
+                "cached_tokens": 0,
+                "uncached_tokens": 3663,
+                "completion_tokens": 256,
+                "total_tokens": 3919
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.0022155,
+              "actual_cached_usd": 0.0022155,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s2_prompt_token_reduction_pct": 89.25,
+            "wire_req_bytes_reduction_pct": 88.94,
+            "combined_s1_plus_s2_cost_usd": 0.00232,
+            "raw_all6_cost_usd": 0.017428,
+            "total_cost_savings_pct": 86.69
+          },
+          "s2-savant-1.4-free": {
+            "raw_all6": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 13649.8,
+              "total_ms": 13649.8,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 136421,
+              "resp_bytes": 1001,
+              "usage": {
+                "prompt_tokens": 36834,
+                "cached_tokens": 0,
+                "uncached_tokens": 36834,
+                "completion_tokens": 256,
+                "total_tokens": 37090
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.018801,
+              "actual_cached_usd": 0.018801,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s1_routed_single_file": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 7921.6,
+              "total_ms": 7921.6,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 15100,
+              "resp_bytes": 998,
+              "usage": {
+                "prompt_tokens": 3938,
+                "cached_tokens": 0,
+                "uncached_tokens": 3938,
+                "completion_tokens": 256,
+                "total_tokens": 4194
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.002353,
+              "actual_cached_usd": 0.002353,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s2_prompt_token_reduction_pct": 89.31,
+            "wire_req_bytes_reduction_pct": 88.93,
+            "combined_s1_plus_s2_cost_usd": 0.0024575,
+            "raw_all6_cost_usd": 0.018801,
+            "total_cost_savings_pct": 86.93
+          }
+        }
+      },
+      {
+        "task_id": "t4_mcp",
+        "expected_file": "mcp.rs",
+        "s1_selected_file": "mcp.rs",
+        "triage_correct": true,
+        "s1_call": {
+          "status": 200,
+          "error": null,
+          "total_ms": 362.2,
+          "req_bytes": 7770,
+          "resp_bytes": 677,
+          "answers": {
+            "target_file": {
+              "type": "choice",
+              "choice": "mcp.rs",
+              "confidence": 1,
+              "probabilities": {
+                "scrubber.rs": 0,
+                "ledger.rs": 0,
+                "optchat.rs": 0,
+                "mcp.rs": 1,
+                "kv_cache.rs": 0,
+                "transport.rs": 0
+              }
+            },
+            "routing_flags": {
+              "type": "noul",
+              "noul": 0.32
+            },
+            "match_confidence": {
+              "type": "score",
+              "score": 0,
+              "confidence": 1,
+              "legend": {
+                "0": "Direct symbol and implementation match between user_question and the selected file"
+              },
+              "probabilities": {
+                "0": 1
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 2487,
+            "output_tokens": 107,
+            "cache_read": 0,
+            "list_cost_usd": 0.00010445,
+            "raw_tokens": {
+              "input": 2487,
+              "output": 107,
+              "reasoning": 0,
+              "cache_read": 0,
+              "cache_write_5m": 0,
+              "cache_write_1h": 0
+            }
+          }
+        },
+        "s2_models": {
+          "muse-ember-1.1": {
+            "raw_all6": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 2099.2,
+              "total_ms": 2099.2,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 136391,
+              "resp_bytes": 3992,
+              "usage": {
+                "prompt_tokens": 34085,
+                "cached_tokens": 0,
+                "uncached_tokens": 34085,
+                "completion_tokens": 256,
+                "total_tokens": 34341
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.0174265,
+              "actual_cached_usd": 0.0174265,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s1_routed_single_file": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 1144.2,
+              "total_ms": 1144.2,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 17236,
+              "resp_bytes": 3989,
+              "usage": {
+                "prompt_tokens": 4151,
+                "cached_tokens": 0,
+                "uncached_tokens": 4151,
+                "completion_tokens": 256,
+                "total_tokens": 4407
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.0024595,
+              "actual_cached_usd": 0.0024595,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s2_prompt_token_reduction_pct": 87.82,
+            "wire_req_bytes_reduction_pct": 87.36,
+            "combined_s1_plus_s2_cost_usd": 0.0025639,
+            "raw_all6_cost_usd": 0.0174265,
+            "total_cost_savings_pct": 85.29
+          },
+          "s2-savant-1.4-free": {
+            "raw_all6": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 9893.8,
+              "total_ms": 9893.8,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 136397,
+              "resp_bytes": 1001,
+              "usage": {
+                "prompt_tokens": 36829,
+                "cached_tokens": 0,
+                "uncached_tokens": 36829,
+                "completion_tokens": 256,
+                "total_tokens": 37085
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.0187985,
+              "actual_cached_usd": 0.0187985,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s1_routed_single_file": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 7648.7,
+              "total_ms": 7648.7,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 17242,
+              "resp_bytes": 998,
+              "usage": {
+                "prompt_tokens": 4483,
+                "cached_tokens": 0,
+                "uncached_tokens": 4483,
+                "completion_tokens": 256,
+                "total_tokens": 4739
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.0026255,
+              "actual_cached_usd": 0.0026255,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s2_prompt_token_reduction_pct": 87.83,
+            "wire_req_bytes_reduction_pct": 87.36,
+            "combined_s1_plus_s2_cost_usd": 0.0027299,
+            "raw_all6_cost_usd": 0.0187985,
+            "total_cost_savings_pct": 85.48
+          }
+        }
+      },
+      {
+        "task_id": "t5_transport",
+        "expected_file": "transport.rs",
+        "s1_selected_file": "transport.rs",
+        "triage_correct": true,
+        "s1_call": {
+          "status": 200,
+          "error": null,
+          "total_ms": 360.2,
+          "req_bytes": 7788,
+          "resp_bytes": 683,
+          "answers": {
+            "target_file": {
+              "type": "choice",
+              "choice": "transport.rs",
+              "confidence": 1,
+              "probabilities": {
+                "scrubber.rs": 0,
+                "ledger.rs": 0,
+                "optchat.rs": 0,
+                "mcp.rs": 0,
+                "kv_cache.rs": 0,
+                "transport.rs": 1
+              }
+            },
+            "routing_flags": {
+              "type": "noul",
+              "noul": 0.35
+            },
+            "match_confidence": {
+              "type": "score",
+              "score": 0,
+              "confidence": 1,
+              "legend": {
+                "0": "Direct symbol and implementation match between user_question and the selected file"
+              },
+              "probabilities": {
+                "0": 1
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 2485,
+            "output_tokens": 106,
+            "cache_read": 0,
+            "list_cost_usd": 0.00010437,
+            "raw_tokens": {
+              "input": 2485,
+              "output": 106,
+              "reasoning": 0,
+              "cache_read": 0,
+              "cache_write_5m": 0,
+              "cache_write_1h": 0
+            }
+          }
+        },
+        "s2_models": {
+          "muse-ember-1.1": {
+            "raw_all6": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 2435.1,
+              "total_ms": 2435.1,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 136409,
+              "resp_bytes": 3992,
+              "usage": {
+                "prompt_tokens": 34085,
+                "cached_tokens": 0,
+                "uncached_tokens": 34085,
+                "completion_tokens": 256,
+                "total_tokens": 34341
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.0174265,
+              "actual_cached_usd": 0.0174265,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s1_routed_single_file": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 3182.5,
+              "total_ms": 3182.5,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 29870,
+              "resp_bytes": 3989,
+              "usage": {
+                "prompt_tokens": 7233,
+                "cached_tokens": 0,
+                "uncached_tokens": 7233,
+                "completion_tokens": 256,
+                "total_tokens": 7489
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.0040005,
+              "actual_cached_usd": 0.0040005,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s2_prompt_token_reduction_pct": 78.78,
+            "wire_req_bytes_reduction_pct": 78.1,
+            "combined_s1_plus_s2_cost_usd": 0.0041049,
+            "raw_all6_cost_usd": 0.0174265,
+            "total_cost_savings_pct": 76.44
+          },
+          "s2-savant-1.4-free": {
+            "raw_all6": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 8634.5,
+              "total_ms": 8634.5,
+              "post_ttft_decode_tps": null,
+              "req_bytes": 136415,
+              "resp_bytes": 1001,
+              "usage": {
+                "prompt_tokens": 36832,
+                "cached_tokens": 0,
+                "uncached_tokens": 36832,
+                "completion_tokens": 256,
+                "total_tokens": 37088
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.0188,
+              "actual_cached_usd": 0.0188,
+              "reasoning_chars": 0,
+              "content_chars": 0,
+              "reply_preview": ""
+            },
+            "s1_routed_single_file": {
+              "status": 200,
+              "error": null,
+              "ttft_ms": 9402.4,
+              "total_ms": 12578.7,
+              "post_ttft_decode_tps": 80.6,
+              "req_bytes": 29876,
+              "resp_bytes": 19303,
+              "usage": {
+                "prompt_tokens": 7796,
+                "cached_tokens": 0,
+                "uncached_tokens": 7796,
+                "completion_tokens": 256,
+                "total_tokens": 8052
+              },
+              "kv_cache_hit_pct": 0.0,
+              "baseline_uncached_usd": 0.004282,
+              "actual_cached_usd": 0.004282,
+              "reasoning_chars": 0,
+              "content_chars": 264,
+              "reply_preview": "- **HTTP/SSE streaming:** `LlmTransport::send` issues the request via `HttpsClient` with a `DeadlineWatch` race (`wait_dl`); non-stream or `"
+            },
+            "s2_prompt_token_reduction_pct": 78.83,
+            "wire_req_bytes_reduction_pct": 78.1,
+            "combined_s1_plus_s2_cost_usd": 0.0043864,
+            "raw_all6_cost_usd": 0.0188,
+            "total_cost_savings_pct": 76.67
+          }
+        }
+      }
+    ],
+    "repeated_state_4query_probe": [
+      {
+        "status": 200,
+        "error": null,
+        "total_ms": 359.3,
+        "req_bytes": 12843,
+        "resp_bytes": 326,
+        "answers": {
+          "clean_path_zero_alloc": {
+            "type": "noul",
+            "noul": 0.37
+          }
+        },
+        "usage": {
+          "input_tokens": 4015,
+          "output_tokens": 23,
+          "cache_read": 0,
+          "list_cost_usd": 0.00016863,
+          "raw_tokens": {
+            "input": 4015,
+            "output": 23,
+            "reasoning": 0,
+            "cache_read": 0,
+            "cache_write_5m": 0,
+            "cache_write_1h": 0
+          }
+        },
+        "query_id": "q1_noul"
+      },
+      {
+        "status": 200,
+        "error": null,
+        "total_ms": 366.8,
+        "req_bytes": 12847,
+        "resp_bytes": 417,
+        "answers": {
+          "primary_cache_module": {
+            "type": "choice",
+            "choice": "optchat.rs",
+            "confidence": 1,
+            "probabilities": {
+              "scrubber.rs": 0,
+              "kv_cache.rs": 0,
+              "optchat.rs": 1
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 4084,
+          "output_tokens": 49,
+          "cache_read": 0,
+          "list_cost_usd": 0.00017153,
+          "raw_tokens": {
+            "input": 4084,
+            "output": 49,
+            "reasoning": 0,
+            "cache_read": 0,
+            "cache_write_5m": 0,
+            "cache_write_1h": 0
+          }
+        },
+        "query_id": "q2_choice"
+      },
+      {
+        "status": 200,
+        "error": null,
+        "total_ms": 398.2,
+        "req_bytes": 12795,
+        "resp_bytes": 459,
+        "answers": {
+          "code_modularity": {
+            "type": "score",
+            "score": 0,
+            "confidence": 1,
+            "legend": {
+              "0": "Clear module boundaries between scrubbing, KV-cache accounting, and context merging"
+            },
+            "probabilities": {
+              "0": 1
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 4044,
+          "output_tokens": 20,
+          "cache_read": 0,
+          "list_cost_usd": 0.00016985,
+          "raw_tokens": {
+            "input": 4044,
+            "output": 20,
+            "reasoning": 0,
+            "cache_read": 0,
+            "cache_write_5m": 0,
+            "cache_write_1h": 0
+          }
+        },
+        "query_id": "q3_score"
+      },
+      {
+        "status": 200,
+        "error": null,
+        "total_ms": 385.3,
+        "req_bytes": 13075,
+        "resp_bytes": 598,
+        "answers": {
+          "is_production_rust": {
+            "type": "noul",
+            "noul": 0.46
+          },
+          "security_module": {
+            "type": "choice",
+            "choice": "scrubber.rs",
+            "confidence": 1,
+            "probabilities": {
+              "scrubber.rs": 1,
+              "kv_cache.rs": 0,
+              "optchat.rs": 0
+            }
+          },
+          "readiness": {
+            "type": "score",
+            "score": 0,
+            "confidence": 1,
+            "legend": {
+              "0": "Clarity of Rust APIs and data structures"
+            },
+            "probabilities": {
+              "0": 1
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 4114,
+          "output_tokens": 85,
+          "cache_read": 0,
+          "list_cost_usd": 0.00017279,
+          "raw_tokens": {
+            "input": 4114,
+            "output": 85,
+            "reasoning": 0,
+            "cache_read": 0,
+            "cache_write_5m": 0,
+            "cache_write_1h": 0
+          }
+        },
+        "query_id": "q4_all_three"
+      }
+    ],
+    "summary": {
+      "question_types_verified": [
+        "noul",
+        "choice",
+        "score"
+      ],
+      "triage_accuracy": "5/5",
+      "triage_correct_count": 5,
+      "triage_total": 5,
+      "s1_latency_ms_min": 360.2,
+      "s1_latency_ms_median": 387.7,
+      "s1_latency_ms_avg": 389.6,
+      "s1_latency_ms_max": 431.6,
+      "s1_total_list_cost_usd": 0.00052256,
+      "s2_routing_savings": {
+        "muse-ember-1.1": {
+          "tasks_succeeded": 5,
+          "s2_prompt_token_reduction_pct_avg": 83.39,
+          "wire_req_bytes_reduction_pct_avg": 83.2,
+          "total_cost_savings_pct_avg": 80.96
+        },
+        "s2-savant-1.4-free": {
+          "tasks_succeeded": 5,
+          "s2_prompt_token_reduction_pct_avg": 83.38,
+          "wire_req_bytes_reduction_pct_avg": 83.2,
+          "total_cost_savings_pct_avg": 81.12
+        }
+      },
+      "repeated_state_probe_summary": {
+        "queries_succeeded": 4,
+        "latencies_ms": [
+          359.3,
+          366.8,
+          398.2,
+          385.3
+        ],
+        "latency_ms_median": 376.1,
+        "cache_read_tokens_per_query": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "cache_read_activated": false
+      }
+    }
+  }
+}

@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -17,6 +21,7 @@ jobs:
   check:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -25,7 +30,7 @@ jobs:
             os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
           - name: macOS Apple Silicon
-            os: macos-latest
+            os: macos-15
             target: aarch64-apple-darwin
           - name: Windows x64
             os: windows-latest
@@ -58,3 +63,25 @@ jobs:
 
       - name: Build release binary
         run: cargo build --locked --release --target ${{ matrix.target }} --bin evitern
+
+  audit:
+    name: Security & Static Audit
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Static LoC, lock-safety, and zero-hardcoded-default gate
+        run: python3 scripts/static_judge.py
+
+      - name: Validate POSIX installer syntax
+        run: sh -n scripts/install.sh
+
+      - name: Security audit (cargo-audit)
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}

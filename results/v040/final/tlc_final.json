@@ -1,0 +1,211 @@
+[
+  {
+    "spec": "DurableStepLedger",
+    "profile": "baseline",
+    "bounds": "Calls = {c1, c2}; MaxReplays = 2; MaxWalCommits = 5",
+    "generated_states": 1754,
+    "distinct_states": 789,
+    "search_depth": 9,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "DurableStepLedger",
+    "profile": "expanded",
+    "bounds": "Calls = {c1, c2, c3}; MaxReplays = 3; MaxWalCommits = 7",
+    "generated_states": 165254,
+    "distinct_states": 50571,
+    "search_depth": 13,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "OptChatSawtoothCache",
+    "profile": "baseline",
+    "bounds": "MaxTurns = 4; SoftWater = 2; HighWater = 4; LowWater = 2; LedgerCap = 2",
+    "generated_states": 549,
+    "distinct_states": 240,
+    "search_depth": 18,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "OptChatSawtoothCache",
+    "profile": "expanded",
+    "bounds": "MaxTurns = 7; SoftWater = 3; HighWater = 6; LowWater = 3; LedgerCap = 3",
+    "generated_states": 6805,
+    "distinct_states": 2700,
+    "search_depth": 31,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "SnapshotDreamSwap",
+    "profile": "baseline",
+    "bounds": "MaxEpoch = 3; MaxEntries = 3",
+    "generated_states": 487,
+    "distinct_states": 282,
+    "search_depth": 12,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "SnapshotDreamSwap",
+    "profile": "expanded",
+    "bounds": "MaxEpoch = 5; MaxEntries = 6",
+    "generated_states": 7567,
+    "distinct_states": 3132,
+    "search_depth": 21,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "StickyPoolGcd",
+    "profile": "baseline",
+    "bounds": "SlotCount = 2; MaxEpoch = 2; MaxSamples = 5",
+    "generated_states": 2817,
+    "distinct_states": 924,
+    "search_depth": 12,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "StickyPoolGcd",
+    "profile": "expanded",
+    "bounds": "SlotCount = 4; MaxEpoch = 3; MaxSamples = 8",
+    "generated_states": 28099,
+    "distinct_states": 7857,
+    "search_depth": 19,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "WorkspaceOrchestration",
+    "profile": "baseline",
+    "bounds": "Workers = {w1, w2}; Files = {f1, f2}; MaxHead = 2",
+    "generated_states": 207,
+    "distinct_states": 103,
+    "search_depth": 9,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "WorkspaceOrchestration",
+    "profile": "expanded",
+    "bounds": "Workers = {w1, w2, w3}; Files = {f1, f2, f3}; MaxHead = 3",
+    "generated_states": 5067,
+    "distinct_states": 1868,
+    "search_depth": 15,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "TwoStageVerifierAndRoles",
+    "profile": "baseline",
+    "bounds": "MaxDepth = 1; MaxAttempts = 2",
+    "generated_states": 136,
+    "distinct_states": 65,
+    "search_depth": 9,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "TwoStageVerifierAndRoles",
+    "profile": "expanded",
+    "bounds": "MaxDepth = 1; MaxAttempts = 5",
+    "generated_states": 331,
+    "distinct_states": 155,
+    "search_depth": 15,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "DurableStepLedgerHardened",
+    "profile": "hardened",
+    "bounds": "Calls = {c1, c2}; MaxReplays = 3; MaxWalCommits = 5",
+    "generated_states": 53062,
+    "distinct_states": 13569,
+    "search_depth": 19,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "PathConfinementAndLayerFs",
+    "profile": "hardened",
+    "bounds": "Workers = {w1, w2}; CanonFiles = {f1, f2}; OutsideFiles = {ext1}; Allowlist = {f1}; MaxHead = 4",
+    "generated_states": 577,
+    "distinct_states": 128,
+    "search_depth": 15,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "WindowFreezeAndEpochSync",
+    "profile": "hardened",
+    "bounds": "MaxEpoch = 4; MaxClock = 6; Cooldown = 2",
+    "generated_states": 6812,
+    "distinct_states": 2352,
+    "search_depth": 18,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "SseFramingAndProtocolGuard",
+    "profile": "hardened",
+    "bounds": "MaxFrames = 4; MaxTurns = 3; Models = {m1, m2}",
+    "generated_states": 60136,
+    "distinct_states": 13272,
+    "search_depth": 12,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "IncrementalPrefixCache",
+    "profile": "v030",
+    "bounds": "MaxBlocks = 4; MaxBreakpoints = 4; MaxEpoch = 3",
+    "generated_states": 1020,
+    "distinct_states": 372,
+    "search_depth": 15,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "CompressedCasRoundTrip",
+    "profile": "v030",
+    "bounds": "Blobs = {b1, b2}; MaxDecompressedSize = 3",
+    "generated_states": 1847,
+    "distinct_states": 172,
+    "search_depth": 7,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "TuiEpochLockstep",
+    "profile": "v030",
+    "bounds": "MaxEpoch = 3; MaxLines = 5; ViewportHeight = 2; MaxVer = 8",
+    "generated_states": 903,
+    "distinct_states": 344,
+    "search_depth": 10,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  }
+]

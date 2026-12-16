@@ -1,0 +1,173 @@
+[
+  {
+    "name": "scrubber_clean_64k",
+    "iters": 50,
+    "median_ns": 95600,
+    "p95_ns": 195800,
+    "allocs_per_op": 1.0,
+    "bytes_per_op": 67200.0
+  },
+  {
+    "name": "scrubber_clean_64k_cow",
+    "iters": 50,
+    "median_ns": 105300,
+    "p95_ns": 144800,
+    "allocs_per_op": 0.0,
+    "bytes_per_op": 0.0
+  },
+  {
+    "name": "scrubber_dirty_64k",
+    "iters": 50,
+    "median_ns": 135200,
+    "p95_ns": 148500,
+    "allocs_per_op": 1.0,
+    "bytes_per_op": 67249.0
+  },
+  {
+    "name": "mcp_bm25_search_256",
+    "iters": 200,
+    "median_ns": 5000,
+    "p95_ns": 6300,
+    "allocs_per_op": 34.0,
+    "bytes_per_op": 2217.0
+  },
+  {
+    "name": "mcp_bm25_search_refs_256",
+    "iters": 200,
+    "median_ns": 2900,
+    "p95_ns": 4000,
+    "allocs_per_op": 1.0,
+    "bytes_per_op": 128.0
+  },
+  {
+    "name": "mcp_bm25_search_refs_into_256",
+    "iters": 200,
+    "median_ns": 2900,
+    "p95_ns": 6600,
+    "allocs_per_op": 0.0,
+    "bytes_per_op": 0.0
+  },
+  {
+    "name": "prefix_sha256_16k",
+    "iters": 500,
+    "median_ns": 16000,
+    "p95_ns": 16400,
+    "allocs_per_op": 1.0,
+    "bytes_per_op": 64.0
+  },
+  {
+    "name": "prefix_sha256_16k_incremental",
+    "iters": 500,
+    "median_ns": 300,
+    "p95_ns": 300,
+    "allocs_per_op": 1.0,
+    "bytes_per_op": 64.0
+  },
+  {
+    "name": "prefix_sha256_16k_incremental_buf",
+    "iters": 500,
+    "median_ns": 100,
+    "p95_ns": 200,
+    "allocs_per_op": 0.0,
+    "bytes_per_op": 0.0
+  },
+  {
+    "name": "optchat_push_200_msgs",
+    "iters": 25,
+    "median_ns": 26300,
+    "p95_ns": 31900,
+    "allocs_per_op": 6.0,
+    "bytes_per_op": 69632.0
+  },
+  {
+    "name": "ledger_effect_inmem",
+    "iters": 300,
+    "median_ns": 18500,
+    "p95_ns": 31000,
+    "allocs_per_op": 13.0,
+    "bytes_per_op": 666.4733333333334
+  },
+  {
+    "name": "ledger_effect_disk_full_fsync",
+    "iters": 15,
+    "median_ns": 1884700,
+    "p95_ns": 2810100,
+    "allocs_per_op": 13.0,
+    "bytes_per_op": 668.0666666666667
+  },
+  {
+    "name": "cas_commit_32x4k_inmem",
+    "iters": 50,
+    "median_ns": 97500,
+    "p95_ns": 112200,
+    "allocs_per_op": 50.0,
+    "bytes_per_op": 10706.0
+  },
+  {
+    "name": "cas_storage_32x4k_ratio",
+    "iters": 25,
+    "median_ns": 830500,
+    "p95_ns": 944100,
+    "allocs_per_op": 131.0,
+    "bytes_per_op": 88935.0
+  },
+  {
+    "name": "sse_frame_1000_events_baseline_drain",
+    "iters": 25,
+    "median_ns": 51000,
+    "p95_ns": 58200,
+    "allocs_per_op": 2.0,
+    "bytes_per_op": 62.0
+  },
+  {
+    "name": "ledger_append_transcript_inmem",
+    "iters": 300,
+    "median_ns": 5000,
+    "p95_ns": 5200,
+    "allocs_per_op": 4.0,
+    "bytes_per_op": 162.0
+  },
+  {
+    "name": "tui_frame_layout_120x40",
+    "iters": 200,
+    "median_ns": 200000,
+    "p95_ns": 253400,
+    "allocs_per_op": 5.0,
+    "bytes_per_op": 436.0
+  },
+  {
+    "name": "tui_hud_dirty_skip_120x40",
+    "iters": 200,
+    "median_ns": 0,
+    "p95_ns": 100,
+    "allocs_per_op": 0.0,
+    "bytes_per_op": 0.0
+  },
+  {
+    "name": "cas_storage_real_rust_bytes",
+    "iters": 1,
+    "median_ns": 28803000,
+    "p95_ns": 28803000,
+    "allocs_per_op": 0.0,
+    "bytes_per_op": 167936.0,
+    "detail": {
+      "files_count": 11,
+      "raw_rust_bytes": 151515,
+      "sqlite_db_bytes": 167936,
+      "storage_reduction_pct": -10.84
+    }
+  },
+  {
+    "name": "bandwidth_deferred_vs_inline_bytes",
+    "iters": 1,
+    "median_ns": 838500,
+    "p95_ns": 838500,
+    "allocs_per_op": 0.0,
+    "bytes_per_op": 234.0,
+    "detail": {
+      "bandwidth_reduction_pct": 99.62,
+      "deferred_tool_search_bytes": 234,
+      "inline_256_bytes": 60965
+    }
+  }
+]

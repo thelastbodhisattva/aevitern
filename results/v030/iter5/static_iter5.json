@@ -1,0 +1,107 @@
+{
+  "prod_rust_loc": 5327,
+  "loc_limit": 8500,
+  "loc_passed": true,
+  "total_non_blank_loc": 5864,
+  "files_counted": 22,
+  "mutex_lock_sites": [
+    "crates\\evitern-cli\\src\\wizard.rs:166: let (mut r, mut w) = (stdin.lock(), io::stdout());"
+  ],
+  "double_lock_risks": [],
+  "hardcoded_model_or_secret_hits": [],
+  "unsafe_sites": [
+    "crates\\evitern-runtime\\src\\process.rs:55: unsafe {",
+    "crates\\evitern-runtime\\src\\process.rs:71: unsafe { libc::kill(pg, libc::SIGTERM) };",
+    "crates\\evitern-runtime\\src\\process.rs:73: unsafe { libc::kill(pg, libc::SIGKILL) };"
+  ],
+  "per_file": {
+    "crates\\evitern-cli\\src\\chaos.rs": {
+      "prod_loc": 298,
+      "total_non_blank": 298
+    },
+    "crates\\evitern-cli\\src\\main.rs": {
+      "prod_loc": 515,
+      "total_non_blank": 515
+    },
+    "crates\\evitern-cli\\src\\tui.rs": {
+      "prod_loc": 550,
+      "total_non_blank": 587
+    },
+    "crates\\evitern-cli\\src\\wizard.rs": {
+      "prod_loc": 259,
+      "total_non_blank": 259
+    },
+    "crates\\evitern-core\\src\\config.rs": {
+      "prod_loc": 121,
+      "total_non_blank": 148
+    },
+    "crates\\evitern-core\\src\\error.rs": {
+      "prod_loc": 50,
+      "total_non_blank": 50
+    },
+    "crates\\evitern-core\\src\\kv_cache.rs": {
+      "prod_loc": 257,
+      "total_non_blank": 323
+    },
+    "crates\\evitern-core\\src\\ledger.rs": {
+      "prod_loc": 429,
+      "total_non_blank": 478
+    },
+    "crates\\evitern-core\\src\\lib.rs": {
+      "prod_loc": 164,
+      "total_non_blank": 164
+    },
+    "crates\\evitern-core\\src\\mcp.rs": {
+      "prod_loc": 261,
+      "total_non_blank": 286
+    },
+    "crates\\evitern-core\\src\\optchat.rs": {
+      "prod_loc": 212,
+      "total_non_blank": 239
+    },
+    "crates\\evitern-core\\src\\orchestrator.rs": {
+      "prod_loc": 98,
+      "total_non_blank": 129
+    },
+    "crates\\evitern-core\\src\\prompt.rs": {
+      "prod_loc": 52,
+      "total_non_blank": 89
+    },
+    "crates\\evitern-core\\src\\scrubber.rs": {
+      "prod_loc": 174,
+      "total_non_blank": 192
+    },
+    "crates\\evitern-core\\src\\thinking.rs": {
+      "prod_loc": 78,
+      "total_non_blank": 108
+    },
+    "crates\\evitern-runtime\\src\\codemode.rs": {
+      "prod_loc": 446,
+      "total_non_blank": 468
+    },
+    "crates\\evitern-runtime\\src\\eval.rs": {
+      "prod_loc": 168,
+      "total_non_blank": 231
+    },
+    "crates\\evitern-runtime\\src\\lib.rs": {
+      "prod_loc": 7,
+      "total_non_blank": 7
+    },
+    "crates\\evitern-runtime\\src\\mcp_client.rs": {
+      "prod_loc": 130,
+      "total_non_blank": 130
+    },
+    "crates\\evitern-runtime\\src\\process.rs": {
+      "prod_loc": 208,
+      "total_non_blank": 250
+    },
+    "crates\\evitern-runtime\\src\\transport.rs": {
+      "prod_loc": 631,
+      "total_non_blank": 631
+    },
+    "crates\\evitern-runtime\\src\\verifier.rs": {
+      "prod_loc": 219,
+      "total_non_blank": 282
+    }
+  }
+}

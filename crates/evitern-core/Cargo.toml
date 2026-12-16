@@ -4,6 +4,14 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+authors.workspace = true
+readme.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/evitern-core"
+description = "KV-cache-optimal, crash-durable SQLite WAL + BLAKE3 CAS core engine for the aevitern coding-agent harness"
+keywords = ["ai-agent", "kv-cache", "sqlite", "cas", "mcp"]
+categories = ["caching", "development-tools"]
 
 [lints]
 workspace = true
