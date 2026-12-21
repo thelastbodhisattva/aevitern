@@ -1,0 +1,116 @@
+diff --git a/balancer/grpclb/grpclb.go b/balancer/grpclb/grpclb.go
+index 80d9c30..baf8e76 100644
+--- a/balancer/grpclb/grpclb.go
++++ b/balancer/grpclb/grpclb.go
+@@ -441,8 +441,16 @@ func (lb *lbBalancer) UpdateClientConnState(ccs balancer.ClientConnState) error
+ 
+ 	if lb.ccRemoteLB == nil {
+ 		if len(remoteBalancerAddrs) == 0 {
+-			grpclog.Errorf("grpclb: no remote balancer address is available, should never happen")
+-			return balancer.ErrBadResolverState
++			// grpclb can be selected by the service config even when the
++			// resolver doesn't provide any balancer addresses. In that
++			// case, fall back to using the resolved backend addresses
++			// instead of leaving the channel without a working picker.
++			grpclog.Warningf("grpclb: no remote balancer address is available, falling back to backend addresses")
++			lb.mu.Lock()
++			lb.resolvedBackendAddrs = backendAddrs
++			lb.refreshSubConns(lb.resolvedBackendAddrs, true, lb.usePickFirst)
++			lb.mu.Unlock()
++			return nil
+ 		}
+ 		// First time receiving resolved addresses, create a cc to remote
+ 		// balancers.
+diff --git a/balancer/grpclb/grpclb_fallback_test.go b/balancer/grpclb/grpclb_fallback_test.go
+new file mode 100644
+index 0000000..371651e
+--- /dev/null
++++ b/balancer/grpclb/grpclb_fallback_test.go
+@@ -0,0 +1,87 @@
++/*
++ *
++ * Copyright 2020 gRPC authors.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ *
++ */
++
++package grpclb
++
++import (
++	"context"
++	"net"
++	"testing"
++	"time"
++
++	"google.golang.org/grpc"
++	"google.golang.org/grpc/internal/leakcheck"
++	"google.golang.org/grpc/peer"
++	"google.golang.org/grpc/resolver"
++	"google.golang.org/grpc/resolver/manual"
++	testpb "google.golang.org/grpc/test/grpc_testing"
++)
++
++// TestFallbackWhenNoBalancerAddress tests the case where grpclb is selected
++// through the service config, but the resolver only provides backend
++// addresses (no balancer addresses). The balancer should fall back to the
++// backend addresses instead of wedging the channel.
++func TestFallbackWhenNoBalancerAddress(t *testing.T) {
++	defer leakcheck.Check(t)
++
++	r, cleanup := manual.GenerateAndRegisterManualResolver()
++	defer cleanup()
++
++	// Start a standalone backend.
++	beLis, err := net.Listen("tcp", "localhost:0")
++	if err != nil {
++		t.Fatalf("Failed to listen %v", err)
++	}
++	defer beLis.Close()
++	standaloneBEs := startBackends(beServerName, true, beLis)
++	defer stopBackends(standaloneBEs)
++
++	creds := serverNameCheckCreds{expected: beServerName}
++	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
++	defer cancel()
++	cc, err := grpc.DialContext(ctx, r.Scheme()+":///"+beServerName,
++		grpc.WithTransportCredentials(&creds), grpc.WithContextDialer(fakeNameDialer))
++	if err != nil {
++		t.Fatalf("Failed to dial to the backend %v", err)
++	}
++	defer cc.Close()
++	testC := testpb.NewTestServiceClient(cc)
++
++	scpr := r.CC.ParseServiceConfig(`{"loadBalancingConfig":[{"grpclb":{}}]}`)
++	if scpr.Err != nil {
++		t.Fatalf("Error parsing config: %v", scpr.Err)
++	}
++
++	// Only backend addresses are provided; there is no balancer address.
++	r.UpdateState(resolver.State{
++		Addresses: []resolver.Address{{
++			Addr:       beLis.Addr().String(),
++			Type:       resolver.Backend,
++			ServerName: beServerName,
++		}},
++		ServiceConfig: scpr,
++	})
++
++	var p peer.Peer
++	if _, err := testC.EmptyCall(context.Background(), &testpb.Empty{}, grpc.WaitForReady(true), grpc.Peer(&p)); err != nil {
++		t.Fatalf("_.EmptyCall(_, _) = _, %v, want _, <nil>", err)
++	}
++	if p.Addr.String() != beLis.Addr().String() {
++		t.Fatalf("got peer: %v, want peer: %v", p.Addr, beLis.Addr())
++	}
++}

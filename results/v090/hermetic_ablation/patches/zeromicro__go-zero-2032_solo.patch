@@ -1,0 +1,33 @@
+diff --git a/rest/handler/timeouthandler.go b/rest/handler/timeouthandler.go
+index ca4b4a4..52c86d1 100644
+--- a/rest/handler/timeouthandler.go
++++ b/rest/handler/timeouthandler.go
+@@ -22,6 +22,8 @@ const (
+ 	reason                    = "Request Timeout"
+ 	headerUpgrade             = "Upgrade"
+ 	valueWebsocket            = "websocket"
++	headerAccept              = "Accept"
++	valueEventStream          = "text/event-stream"
+ )
+ 
+ // TimeoutHandler returns the handler with given timeout.
+@@ -53,8 +55,18 @@ func (h *timeoutHandler) errorBody() string {
+ 	return reason
+ }
+ 
++// isSSERequest returns true if the request is a Server-Sent Events request.
++func isSSERequest(r *http.Request) bool {
++	return strings.HasPrefix(r.Header.Get(headerAccept), valueEventStream)
++}
++
++// isWebsocketRequest returns true if the request is a websocket upgrade request.
++func isWebsocketRequest(r *http.Request) bool {
++	return strings.EqualFold(r.Header.Get(headerUpgrade), valueWebsocket)
++}
++
+ func (h *timeoutHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+-	if r.Header.Get(headerUpgrade) == valueWebsocket {
++	if isWebsocketRequest(r) || isSSERequest(r) {
+ 		h.handler.ServeHTTP(w, r)
+ 		return
+ 	}

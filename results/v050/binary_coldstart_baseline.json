@@ -1,0 +1,71 @@
+{
+  "iteration": 0,
+  "baseline_version": "0.4.0",
+  "windows_msvc": {
+    "binary_path": "target/release/evitern.exe",
+    "file_bytes": 4811264,
+    "pe_sections": [
+      { "name": ".text", "virtual_size": 3864220, "raw_size": 3864576 },
+      { "name": ".rdata", "virtual_size": 803966, "raw_size": 804352 },
+      { "name": ".data", "virtual_size": 27424, "raw_size": 23040 },
+      { "name": ".pdata", "virtual_size": 102552, "raw_size": 102912 },
+      { "name": ".reloc", "virtual_size": 15204, "raw_size": 15360 }
+    ],
+    "cold_start_ms": {
+      "--help": { "min_ms": 15.921, "median_ms": 16.45, "p95_ms": 17.0, "max_ms": 17.25, "runs": 30 },
+      "--version": { "min_ms": 15.359, "median_ms": 16.224, "p95_ms": 16.792, "max_ms": 17.006, "runs": 30 },
+      "roles --guide": { "min_ms": 16.483, "median_ms": 16.869, "p95_ms": 17.901, "max_ms": 19.827, "runs": 30 }
+    }
+  },
+  "linux_wsl2": {
+    "binary_path": "/home/samael/.cache/evitern-wsl-target/release/evitern",
+    "file_bytes": 5314560,
+    "stripped": true,
+    "size_output": {
+      "text": 5168940,
+      "data": 139904,
+      "bss": 5692,
+      "dec": 5314536
+    },
+    "elf_sections_bytes": {
+      ".text": 3708512,
+      ".rodata": 608568,
+      ".eh_frame": 558384,
+      ".eh_frame_hdr": 83500,
+      ".rela.dyn": 189720,
+      ".data.rel.ro": 116184,
+      ".data": 19648,
+      ".got": 2664,
+      ".rela.plt": 2304,
+      ".bss": 1644,
+      ".plt": 1552,
+      ".got.plt": 792
+    },
+    "cold_start_ms": {
+      "--help": { "min_ms": 3.563, "median_ms": 4.154, "p95_ms": 5.43, "max_ms": 5.851, "runs": 30 },
+      "--version": { "min_ms": 3.472, "median_ms": 4.219, "p95_ms": 5.341, "max_ms": 5.429, "runs": 30 }
+    }
+  },
+  "crate_breakdown": {
+    "note": "Release profile uses LTO + strip=true, so Rust .rlibs contain LLVM bitcode (0 ELF .text in .rlib) while native C/asm archives contain compiled object sections. Native archive .text+.data+.bss sizes are exact pre-LTO compiled code; .rlib/.lib sizes reflect archive footprint in target/release/deps/.",
+    "native_c_asm_archives_linux": [
+      { "crate": "libsqlite3-sys", "archive": "libsqlite3.a", "text": 974215, "data": 26828, "bss": 958, "dec": 1002001, "windows_lib_bytes": 3217154 },
+      { "crate": "rquickjs-sys", "archive": "libquickjs.a", "text": 636401, "data": 26520, "bss": 76, "dec": 662997, "windows_lib_bytes": 1974930 },
+      { "crate": "ring", "archive": "libring_core_0_17_14_.a", "text": 348283, "data": 0, "bss": 8, "dec": 348291, "windows_lib_bytes": 754062 },
+      { "crate": "blake3", "archive": "blake3_sse2_sse41_avx2 + avx512", "text": 61595, "data": 0, "bss": 0, "dec": 61595, "windows_lib_bytes": 57398 }
+    ],
+    "ranked_groups_by_rlib_bytes": [
+      { "group": "evitern-*", "windows_rlib_bytes": 28559234, "linux_rlib_bytes": 13947810, "native_dec_bytes": 0, "key_crates": { "evitern_core": 16297328, "evitern_runtime": 12261906 } },
+      { "group": "hyper/tokio", "windows_rlib_bytes": 23242438, "linux_rlib_bytes": 23218076, "native_dec_bytes": 0, "key_crates": { "tokio": 10747374, "hyper_util": 1859894, "hyper": 1763342 } },
+      { "group": "libsqlite3-sys/rusqlite", "windows_rlib_bytes": 11844550, "linux_rlib_bytes": 4975830, "native_dec_bytes": 1002001, "key_crates": { "libsqlite3_sys": 7358302, "rusqlite": 4486248 } },
+      { "group": "rustls/webpki-roots", "windows_rlib_bytes": 11080426, "linux_rlib_bytes": 10734788, "native_dec_bytes": 0, "key_crates": { "rustls": 8535138, "webpki": 1287598, "webpki_roots": 132664 } },
+      { "group": "toml/toml_edit/winnow", "windows_rlib_bytes": 9689420, "linux_rlib_bytes": 9413046, "native_dec_bytes": 0, "key_crates": { "toml_edit": 5003238, "winnow": 3454730, "toml": 1089844 } },
+      { "group": "ratatui", "windows_rlib_bytes": 9306938, "linux_rlib_bytes": 7840936, "native_dec_bytes": 109116, "key_crates": { "ratatui_core": 2879020, "ratatui_widgets": 2751032 } },
+      { "group": "serde/serde_json", "windows_rlib_bytes": 8012444, "linux_rlib_bytes": 7931050, "native_dec_bytes": 0, "key_crates": { "serde_core": 4954256, "serde_json": 1967220 } },
+      { "group": "rquickjs-sys/rquickjs", "windows_rlib_bytes": 5694520, "linux_rlib_bytes": 5218416, "native_dec_bytes": 662997, "key_crates": { "rquickjs_core": 3442218, "rquickjs_sys": 2235852 } },
+      { "group": "clap", "windows_rlib_bytes": 5641112, "linux_rlib_bytes": 5329992, "native_dec_bytes": 67740, "key_crates": { "clap_builder": 4735092 } },
+      { "group": "ring", "windows_rlib_bytes": 3788030, "linux_rlib_bytes": 5629108, "native_dec_bytes": 348946, "key_crates": { "ring": 3738470 } },
+      { "group": "crossterm", "windows_rlib_bytes": 2152596, "linux_rlib_bytes": 1855188, "native_dec_bytes": 0, "key_crates": { "crossterm": 1836780 } }
+    ]
+  }
+}

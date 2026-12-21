@@ -1,0 +1,48 @@
+diff --git a/balancer/grpclb/grpclb.go b/balancer/grpclb/grpclb.go
+index 80d9c30..027f0fb 100644
+--- a/balancer/grpclb/grpclb.go
++++ b/balancer/grpclb/grpclb.go
+@@ -440,20 +440,20 @@ func (lb *lbBalancer) UpdateClientConnState(ccs balancer.ClientConnState) error
+ 	}
+ 
+ 	if lb.ccRemoteLB == nil {
+-		if len(remoteBalancerAddrs) == 0 {
+-			grpclog.Errorf("grpclb: no remote balancer address is available, should never happen")
+-			return balancer.ErrBadResolverState
++		if len(remoteBalancerAddrs) > 0 {
++			// First time receiving resolved addresses, create a cc to remote
++			// balancers.
++			lb.dialRemoteLB(remoteBalancerAddrs[0].ServerName)
++			// Start the fallback goroutine.
++			go lb.fallbackToBackendsAfter(lb.fallbackTimeout)
+ 		}
+-		// First time receiving resolved addresses, create a cc to remote
+-		// balancers.
+-		lb.dialRemoteLB(remoteBalancerAddrs[0].ServerName)
+-		// Start the fallback goroutine.
+-		go lb.fallbackToBackendsAfter(lb.fallbackTimeout)
+ 	}
+ 
+-	// cc to remote balancers uses lb.manualResolver. Send the updated remote
+-	// balancer addresses to it through manualResolver.
+-	lb.manualResolver.UpdateState(resolver.State{Addresses: remoteBalancerAddrs})
++	if lb.ccRemoteLB != nil {
++		// cc to remote balancers uses lb.manualResolver. Send the updated
++		// remote balancer addresses to it through manualResolver.
++		lb.manualResolver.UpdateState(resolver.State{Addresses: remoteBalancerAddrs})
++	}
+ 
+ 	lb.mu.Lock()
+ 	lb.resolvedBackendAddrs = backendAddrs
+@@ -462,6 +462,11 @@ func (lb *lbBalancer) UpdateClientConnState(ccs balancer.ClientConnState) error
+ 		// still in fallback mode. Need to update the list of backends we are
+ 		// using to the new list of backends.
+ 		lb.refreshSubConns(lb.resolvedBackendAddrs, true, lb.usePickFirst)
++	} else if len(remoteBalancerAddrs) == 0 {
++		// There's no remote balancer to connect to, so fall back to the
++		// backend addresses from the resolver right away. Otherwise the
++		// ClientConn would be left without a usable picker.
++		lb.refreshSubConns(lb.resolvedBackendAddrs, true, lb.usePickFirst)
+ 	}
+ 	lb.mu.Unlock()
+ 	return nil

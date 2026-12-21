@@ -1,186 +1,778 @@
-mod chaos;
+mod acp;
+mod daemon;
 mod tui;
 mod wizard;
 
-use clap::{Parser, Subcommand};
 use evitern_core::*;
 use evitern_runtime::*;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::io::IsTerminal as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
-macro_rules! parse_enum {
-    ($fn:ident, $ty:ty, $lbl:literal, $($pat:pat => $val:expr),+ $(,)?) => {
-        pub(crate) fn $fn(s: &str) -> Result<$ty> {
-            match s.to_ascii_lowercase().as_str() {
-                $($pat => Ok($val),)+
-                o => Err(EviternError::Config(format!("invalid {} '{o}'", $lbl))),
-            }
+const HELP_MAIN: &str = "\
+aevitern: minimalist, KV-cache-optimal, crash-durable Rust TUI coding-agent harness
+
+Usage: evitern [OPTIONS] <COMMAND>
+
+Commands:
+  init      Initialize provider and role configuration (alias: setup)
+  roles     Inspect configured roles or print routing guide
+  tui       Launch interactive terminal HUD
+  codemode  Evaluate a codemode script against a workspace
+  verify    Run two-stage patch verifier
+  run       Run headless coding-agent session (alias: solve)
+  sessions  List recorded durable sessions
+  audit     Audit ledger integrity (subcommands: verify, gc)
+  bundle    Export scrubbed flight-recorder bundle
+  daemon    Run or control local detachable daemon supervisor
+  attach    Attach to a detached daemon session event stream
+  serve     Run stdio Agent Client Protocol (ACP) server
+
+Options:
+      --config <CONFIG>                     Path to config file [default: evitern.toml]
+      --json                                Emit machine-readable JSON output
+      --orchestration-mode <solo|asymmetric>
+      --output-style <default|ste80>
+      --{coordinator,reviewer,worker,system1}-{provider,model,effort} <VAL>
+  -h, --help                                Print help
+  -V, --version                             Print version
+";
+
+pub(crate) fn parse_mode(s: &str) -> Result<OrchestrationMode> {
+    match s.to_ascii_lowercase().as_str() {
+        "solo" => Ok(OrchestrationMode::Solo),
+        "asymmetric" => Ok(OrchestrationMode::Asymmetric),
+        o => Err(EviternError::Config(format!("invalid mode '{o}'"))),
+    }
+}
+
+pub(crate) fn parse_style(s: &str) -> Result<OutputStyle> {
+    match s.to_ascii_lowercase().as_str() {
+        "default" => Ok(OutputStyle::Default),
+        "ste80" => Ok(OutputStyle::Ste80),
+        o => Err(EviternError::Config(format!("invalid output_style '{o}'"))),
+    }
+}
+
+pub(crate) fn parse_proto(s: &str) -> Result<ProtocolFormat> {
+    match s.to_ascii_lowercase().as_str() {
+        "openai" | "openai_compatible" => Ok(ProtocolFormat::OpenAiCompatible),
+        "openai_responses" | "responses" => Ok(ProtocolFormat::OpenAiResponses),
+        "anthropic" | "anthropic_compatible" => Ok(ProtocolFormat::AnthropicCompatible),
+        "gemini" => Ok(ProtocolFormat::Gemini),
+        o => Err(EviternError::Config(format!("invalid protocol '{o}'"))),
+    }
+}
+
+fn help_sub(cmd: &str) -> &'static str {
+    match cmd {
+        "init" => {
+            "Usage: evitern init [--non-interactive] [--mode solo|asymmetric] [--provider P] [--protocol openai|openai_responses|anthropic|gemini] [--base-url URL] [--auth-mode api_key|none] [--api-key-env E] [--api-key K] [--usage-endpoint URL] [--session-header H] [--coordinator-model M] [--coordinator-effort E] [--reviewer-model M] [--worker-model M] [--system1-model M] [--verify] [--discover-models]\n"
         }
-    };
+        "roles" => "Usage: evitern roles [--guide]\n",
+        "tui" => {
+            "Usage: evitern tui [--db PATH] [--resume <ID|latest>] [--attach <ID>] [--repo DIR] [--no-sandbox]\n"
+        }
+        "daemon" => "Usage: evitern daemon [--repo DIR] [--db PATH] [--status | --stop]\n",
+        "attach" => "Usage: evitern attach <SESSION_ID> [--repo DIR] [--since-seq N]\n",
+        "serve" => "Usage: evitern serve --acp [--repo DIR] [--db PATH] [--no-sandbox]\n",
+        "codemode" => {
+            "Usage: evitern codemode --code <SCRIPT> [--workspace DIR] [--db PATH] [--no-sandbox]\n"
+        }
+        "verify" => {
+            "Usage: evitern verify --test-cmd <CMD> [--repo DIR] [--problem TEXT] [--timeout-s N] [--db PATH] [--stage-b]\n"
+        }
+        "run" => {
+            "Usage: evitern run <PROMPT|-> [--repo DIR] [--db PATH] [--max-turns N] [--timeout-s N] [--resume <ID|latest>] [--test-cmd CMD] [--stage-b] [--no-sandbox] [--hermetic] [--trace-jsonl PATH] [--verify-reserve-s N] [--reasoning-effort E] [--frontier-model M]\n"
+        }
+        "sessions" => "Usage: evitern sessions [--db PATH] [--limit N]\n",
+        "audit" => "Usage: evitern audit <verify|gc> [--db PATH] [--keep-sessions N]\n",
+        "bundle" => "Usage: evitern bundle <SESSION_ID> --out <PATH> [--db PATH]\n",
+        _ => HELP_MAIN,
+    }
 }
-parse_enum!(parse_mode, OrchestrationMode, "mode", "solo" => OrchestrationMode::Solo, "asymmetric" => OrchestrationMode::Asymmetric);
-parse_enum!(parse_style, OutputStyle, "output_style", "default" => OutputStyle::Default, "ste80" => OutputStyle::Ste80);
-parse_enum!(parse_proto, ProtocolFormat, "protocol", "openai" => ProtocolFormat::OpenAiCompatible, "anthropic" => ProtocolFormat::AnthropicCompatible, "system_one" | "systemone" => ProtocolFormat::SystemOne);
 
-macro_rules! opt_args {
-    ($vis:vis struct $name:ident { $($(#[$m:meta])* $fvis:vis $f:ident : $t:ty),* $(,)? } + opt { $($ofvis:vis $of:ident),* $(,)? }) => {
-        #[derive(Debug, clap::Args)]
-        $vis struct $name { $($(#[$m])* $fvis $f: $t,)* $(#[arg(long)] $ofvis $of: Option<String>,)* }
-    };
-}
-
-#[derive(Debug, Parser)]
-#[command(
-    name = "evitern",
-    version,
-    about = "aevitern: minimalist, KV-cache-optimal, crash-durable Rust TUI coding-agent harness"
-)]
+#[derive(Debug)]
 struct Cli {
-    #[arg(long, default_value = "evitern.toml")]
     config: PathBuf,
-    #[arg(long, global = true)]
     json: bool,
-    #[command(flatten)]
     ov: OverrideArgs,
-    #[command(subcommand)]
     command: Commands,
 }
 
-opt_args!(struct OverrideArgs {} + opt {
-    orchestration_mode, output_style, coordinator_provider, coordinator_model, coordinator_effort,
-    reviewer_provider, reviewer_model, reviewer_effort, worker_provider, worker_model, worker_effort,
-    system1_provider, system1_model
-});
-opt_args!(pub(crate) struct InitArgs {
-    #[arg(long)] pub(crate) non_interactive: bool,
-    #[arg(long, default_value = "solo")] pub(crate) mode: String,
-    #[arg(long)] pub(crate) verify: bool,
-} + opt {
-    pub(crate) provider, pub(crate) protocol, pub(crate) base_url, pub(crate) api_key_env,
-    pub(crate) api_key, pub(crate) usage_endpoint, pub(crate) session_header,
-    pub(crate) coordinator_model, pub(crate) coordinator_effort, pub(crate) reviewer_model,
-    pub(crate) worker_model, pub(crate) worker_provider, pub(crate) worker_base_url,
-    pub(crate) worker_api_key_env, pub(crate) system1_model, pub(crate) system1_base_url,
-    pub(crate) system1_api_key_env, pub(crate) system1_protocol
-});
-opt_args!(struct ProbeArgs {
-    #[arg(long)] base_url: String, #[arg(long)] model: String, #[arg(long)] api_key_env: String,
-    #[arg(long, default_value = "openai")] protocol: String, #[arg(long)] kind: String,
-    #[arg(long, default_value_t = 55_000)] seed_tokens: usize, #[arg(long, default_value_t = 5)] turns: usize,
-    #[arg(long, default_value_t = 3)] workers: usize, #[arg(long)] forbids_sampling_params: bool,
-    #[arg(long = "header")] headers: Vec<String>,
-} + opt { effort });
+#[derive(Debug, Default)]
+pub(crate) struct OverrideArgs {
+    pub(crate) orchestration_mode: Option<String>,
+    pub(crate) output_style: Option<String>,
+    pub(crate) roles: BTreeMap<String, [Option<String>; 3]>,
+}
 
-#[derive(Debug, Subcommand)]
+#[derive(Debug, Default)]
+pub(crate) struct InitArgs {
+    pub(crate) non_interactive: bool,
+    pub(crate) mode: String,
+    pub(crate) verify: bool,
+    pub(crate) discover_models: bool,
+    pub(crate) provider: Option<String>,
+    pub(crate) protocol: Option<String>,
+    pub(crate) base_url: Option<String>,
+    pub(crate) auth_mode: Option<String>,
+    pub(crate) api_key_env: Option<String>,
+    pub(crate) api_key: Option<String>,
+    pub(crate) usage_endpoint: Option<String>,
+    pub(crate) session_header: Option<String>,
+    pub(crate) coordinator_model: Option<String>,
+    pub(crate) coordinator_effort: Option<String>,
+    pub(crate) reviewer_model: Option<String>,
+    pub(crate) worker_model: Option<String>,
+    pub(crate) worker_provider: Option<String>,
+    pub(crate) worker_base_url: Option<String>,
+    pub(crate) worker_api_key_env: Option<String>,
+    pub(crate) system1_model: Option<String>,
+    pub(crate) system1_base_url: Option<String>,
+    pub(crate) system1_api_key_env: Option<String>,
+    pub(crate) system1_protocol: Option<String>,
+}
+
+#[derive(Debug)]
 enum Commands {
-    #[command(alias = "setup")]
     Init(Box<InitArgs>),
     Roles {
-        #[arg(long)]
         guide: bool,
     },
     Tui {
-        #[arg(long, default_value = ".evitern/ledger.sqlite")]
         db: PathBuf,
+        resume: Option<String>,
+        attach: Option<String>,
+        repo: PathBuf,
+        no_sandbox: bool,
+    },
+    Daemon {
+        repo: PathBuf,
+        db: PathBuf,
+        status: bool,
+        stop: bool,
+    },
+    Attach {
+        session_id: String,
+        repo: PathBuf,
+        since_seq: u64,
+    },
+    Serve {
+        acp: bool,
+        repo: PathBuf,
+        db: PathBuf,
+        no_sandbox: bool,
     },
     Codemode {
-        #[arg(long)]
         code: String,
-        #[arg(long, default_value = ".")]
         workspace: PathBuf,
+        db: Option<PathBuf>,
+        no_sandbox: bool,
     },
     Verify {
-        #[arg(long, default_value = ".")]
         repo: PathBuf,
-        #[arg(long)]
         test_cmd: String,
-        #[arg(long, default_value = "Verify patch")]
         problem: String,
-        #[arg(long, default_value_t = 120)]
         timeout_s: u64,
-    },
-    Probe(Box<ProbeArgs>),
-    Chaos {
-        #[command(subcommand)]
-        kind: ChaosCommands,
-    },
-}
-#[derive(Debug, Subcommand)]
-enum ChaosCommands {
-    Sigkill {
-        #[arg(long, default_value_t = 500)]
-        iterations: usize,
-    },
-    #[command(hide = true)]
-    SigkillWorker {
-        #[arg(long)]
         db: PathBuf,
-        #[arg(long)]
-        log: PathBuf,
-        #[arg(long)]
-        call_id: String,
-        #[arg(long)]
-        crash_point: String,
+        stage_b: bool,
     },
-    Deadline,
-    WindowFreeze,
+    Run(Box<HeadlessOpts>),
+    Sessions {
+        db: PathBuf,
+        limit: usize,
+    },
+    Audit {
+        kind: AuditCommands,
+    },
+    Bundle {
+        session_id: String,
+        out: PathBuf,
+        db: PathBuf,
+    },
 }
 
-#[tokio::main]
-async fn main() {
-    if let Err(err) = run().await {
-        eprintln!("error: {err}");
-        let hint = match err {
-            EviternError::Config(_) | EviternError::UnknownProvider(_) => {
-                "run `evitern init` to configure providers/roles or check `evitern.toml`."
-            }
-            EviternError::VerifierRejected(_) => {
-                "inspect failing tests or git diff before re-running `evitern verify`."
-            }
-            EviternError::DeadlineExceeded(_) => "increase `--timeout-s` or reduce task scope.",
-            _ => "",
-        };
-        if !hint.is_empty() {
-            eprintln!("hint: {hint}");
+#[derive(Debug)]
+enum AuditCommands {
+    Verify { db: PathBuf },
+    Gc { db: PathBuf, keep_sessions: usize },
+}
+
+#[derive(Debug)]
+enum ParseExit {
+    Help(&'static str),
+    Version,
+    Err(String),
+}
+
+#[inline(never)]
+fn parse_err(msg: impl Into<String>) -> ParseExit {
+    ParseExit::Err(msg.into())
+}
+
+struct ArgCursor {
+    args: Vec<String>,
+    pos: usize,
+}
+
+impl ArgCursor {
+    fn peek(&self) -> Option<&str> {
+        self.args.get(self.pos).map(String::as_str)
+    }
+    fn next(&mut self) -> Option<String> {
+        if self.pos < self.args.len() {
+            let s = std::mem::take(&mut self.args[self.pos]);
+            self.pos += 1;
+            Some(s)
+        } else {
+            None
         }
-        std::process::exit(1);
+    }
+    fn val(&mut self, flag: &str, inline: Option<&str>) -> std::result::Result<String, ParseExit> {
+        if let Some(v) = inline {
+            return Ok(v.to_owned());
+        }
+        self.next()
+            .ok_or_else(|| parse_err(format!("missing value for '{flag}'")))
+    }
+    fn opt_val_or(&mut self, inline: Option<&str>, default: &str) -> String {
+        if let Some(v) = inline {
+            return v.to_owned();
+        }
+        if self.peek().is_some_and(|s| !s.starts_with('-')) {
+            self.next().unwrap_or_else(|| default.to_owned())
+        } else {
+            default.to_owned()
+        }
+    }
+    fn parse_num<T: std::str::FromStr>(
+        &mut self,
+        flag: &str,
+        inline: Option<&str>,
+    ) -> std::result::Result<T, ParseExit> {
+        let s = self.val(flag, inline)?;
+        s.parse::<T>()
+            .map_err(|_| parse_err(format!("invalid value '{s}' for '{flag}'")))
     }
 }
 
-fn load_cfg(cli: &Cli) -> Result<Config> {
-    let (mut cfg, ov) = (wizard::load_or_default_config(&cli.config)?, &cli.ov);
-    if let Some(m) = &ov.orchestration_mode {
+fn split_flag(arg: &str) -> (&str, Option<&str>) {
+    arg.split_once('=')
+        .map_or((arg, None), |(k, v)| (k, Some(v)))
+}
+
+fn parse_bool_flag(flag: &str, v: Option<&str>) -> std::result::Result<bool, ParseExit> {
+    match v.map(str::to_ascii_lowercase).as_deref() {
+        None | Some("true" | "1" | "yes") => Ok(true),
+        Some("false" | "0" | "no") => Ok(false),
+        Some(o) => Err(parse_err(format!("invalid boolean '{o}' for '{flag}'"))),
+    }
+}
+
+fn req_arg<T>(v: Option<T>, name: &str) -> std::result::Result<T, ParseExit> {
+    v.ok_or_else(|| parse_err(format!("missing required argument '{name}'")))
+}
+
+impl Cli {
+    fn try_parse_from<I, T>(iter: I) -> std::result::Result<Self, ParseExit>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<String>,
+    {
+        let mut c = ArgCursor {
+            args: iter.into_iter().skip(1).map(Into::into).collect(),
+            pos: 0,
+        };
+        let (mut cfg, mut json, mut ov) = (
+            PathBuf::from("evitern.toml"),
+            false,
+            OverrideArgs::default(),
+        );
+        let mut sub: Option<String> = None;
+        while let Some(arg) = c.next() {
+            if arg.len() > 1 && arg.starts_with('-') {
+                let (f, v) = split_flag(&arg);
+                match f {
+                    "-h" | "--help" => return Err(ParseExit::Help(HELP_MAIN)),
+                    "-V" | "--version" => return Err(ParseExit::Version),
+                    _ if Self::try_global(f, v, &mut c, &mut cfg, &mut json, &mut ov)? => {}
+                    _ => return Err(parse_err(format!("unexpected option '{f}'"))),
+                }
+            } else {
+                sub = Some(arg);
+                break;
+            }
+        }
+        let cmd_name = sub.ok_or(ParseExit::Help(HELP_MAIN))?;
+        let command = match cmd_name.as_str() {
+            "init" | "setup" => Self::parse_init(&mut c, &mut cfg, &mut json, &mut ov)?,
+            "roles" => {
+                let mut guide = false;
+                while let Some(arg) = c.next() {
+                    let (f, v) = split_flag(&arg);
+                    match f {
+                        "-h" | "--help" => return Err(ParseExit::Help(help_sub("roles"))),
+                        "--guide" => guide = parse_bool_flag(f, v)?,
+                        _ if Self::try_global(f, v, &mut c, &mut cfg, &mut json, &mut ov)? => {}
+                        _ => return Err(parse_err(format!("unexpected option '{f}' for `roles`"))),
+                    }
+                }
+                Commands::Roles { guide }
+            }
+            "tui" => {
+                let (mut db, mut resume, mut attach, mut repo, mut no_sandbox) = (
+                    PathBuf::from(".evitern/ledger.sqlite"),
+                    None,
+                    None,
+                    PathBuf::from("."),
+                    false,
+                );
+                while let Some(arg) = c.next() {
+                    let (f, v) = split_flag(&arg);
+                    match f {
+                        "-h" | "--help" => return Err(ParseExit::Help(help_sub("tui"))),
+                        "--db" => db = PathBuf::from(c.val(f, v)?),
+                        "-c" | "--resume" => resume = Some(c.opt_val_or(v, "latest")),
+                        "--attach" => attach = Some(c.val(f, v)?),
+                        "--repo" => repo = PathBuf::from(c.val(f, v)?),
+                        "--no-sandbox" => no_sandbox = parse_bool_flag(f, v)?,
+                        _ if Self::try_global(f, v, &mut c, &mut cfg, &mut json, &mut ov)? => {}
+                        _ => return Err(parse_err(format!("unexpected option '{f}' for `tui`"))),
+                    }
+                }
+                Commands::Tui {
+                    db,
+                    resume,
+                    attach,
+                    repo,
+                    no_sandbox,
+                }
+            }
+            "daemon" => {
+                let (mut repo, mut db, mut status, mut stop) = (
+                    PathBuf::from("."),
+                    PathBuf::from(".evitern/ledger.sqlite"),
+                    false,
+                    false,
+                );
+                while let Some(arg) = c.next() {
+                    let (f, v) = split_flag(&arg);
+                    match f {
+                        "-h" | "--help" => return Err(ParseExit::Help(help_sub("daemon"))),
+                        "--repo" => repo = PathBuf::from(c.val(f, v)?),
+                        "--db" => db = PathBuf::from(c.val(f, v)?),
+                        "--status" => status = parse_bool_flag(f, v)?,
+                        "--stop" => stop = parse_bool_flag(f, v)?,
+                        _ if Self::try_global(f, v, &mut c, &mut cfg, &mut json, &mut ov)? => {}
+                        _ => {
+                            return Err(parse_err(format!("unexpected option '{f}' for `daemon`")));
+                        }
+                    }
+                }
+                Commands::Daemon {
+                    repo,
+                    db,
+                    status,
+                    stop,
+                }
+            }
+            "attach" => {
+                let (mut sid, mut repo, mut since_seq) = (None, PathBuf::from("."), 0u64);
+                while let Some(arg) = c.next() {
+                    if arg.len() > 1 && arg.starts_with('-') {
+                        let (f, v) = split_flag(&arg);
+                        match f {
+                            "-h" | "--help" => return Err(ParseExit::Help(help_sub("attach"))),
+                            "--repo" => repo = PathBuf::from(c.val(f, v)?),
+                            "--since-seq" => since_seq = c.parse_num(f, v)?,
+                            _ if Self::try_global(f, v, &mut c, &mut cfg, &mut json, &mut ov)? => {}
+                            _ => {
+                                return Err(parse_err(format!(
+                                    "unexpected option '{f}' for `attach`"
+                                )));
+                            }
+                        }
+                    } else if sid.is_none() {
+                        sid = Some(arg);
+                    } else {
+                        return Err(parse_err(format!(
+                            "unexpected positional argument '{arg}' for `attach`"
+                        )));
+                    }
+                }
+                Commands::Attach {
+                    session_id: req_arg(sid, "<SESSION_ID>")?,
+                    repo,
+                    since_seq,
+                }
+            }
+            "serve" => {
+                let (mut acp, mut repo, mut db, mut no_sandbox) = (
+                    false,
+                    PathBuf::from("."),
+                    PathBuf::from(".evitern/ledger.sqlite"),
+                    false,
+                );
+                while let Some(arg) = c.next() {
+                    let (f, v) = split_flag(&arg);
+                    match f {
+                        "-h" | "--help" => return Err(ParseExit::Help(help_sub("serve"))),
+                        "--acp" => acp = parse_bool_flag(f, v)?,
+                        "--repo" => repo = PathBuf::from(c.val(f, v)?),
+                        "--db" => db = PathBuf::from(c.val(f, v)?),
+                        "--no-sandbox" => no_sandbox = parse_bool_flag(f, v)?,
+                        _ if Self::try_global(f, v, &mut c, &mut cfg, &mut json, &mut ov)? => {}
+                        _ => return Err(parse_err(format!("unexpected option '{f}' for `serve`"))),
+                    }
+                }
+                Commands::Serve {
+                    acp,
+                    repo,
+                    db,
+                    no_sandbox,
+                }
+            }
+            "codemode" => {
+                let (mut code, mut workspace, mut db, mut no_sandbox) =
+                    (None, PathBuf::from("."), None, false);
+                while let Some(arg) = c.next() {
+                    let (f, v) = split_flag(&arg);
+                    match f {
+                        "-h" | "--help" => return Err(ParseExit::Help(help_sub("codemode"))),
+                        "--code" => code = Some(c.val(f, v)?),
+                        "--workspace" => workspace = PathBuf::from(c.val(f, v)?),
+                        "--db" => db = Some(PathBuf::from(c.val(f, v)?)),
+                        "--no-sandbox" => no_sandbox = parse_bool_flag(f, v)?,
+                        _ if Self::try_global(f, v, &mut c, &mut cfg, &mut json, &mut ov)? => {}
+                        _ => {
+                            return Err(parse_err(format!(
+                                "unexpected option '{f}' for `codemode`"
+                            )));
+                        }
+                    }
+                }
+                Commands::Codemode {
+                    code: req_arg(code, "--code")?,
+                    workspace,
+                    db,
+                    no_sandbox,
+                }
+            }
+            "verify" => {
+                let (mut repo, mut test_cmd, mut problem, mut timeout_s, mut db, mut stage_b) = (
+                    PathBuf::from("."),
+                    None,
+                    String::new(),
+                    180u64,
+                    PathBuf::from(".evitern/ledger.sqlite"),
+                    false,
+                );
+                while let Some(arg) = c.next() {
+                    let (f, v) = split_flag(&arg);
+                    match f {
+                        "-h" | "--help" => return Err(ParseExit::Help(help_sub("verify"))),
+                        "--repo" => repo = PathBuf::from(c.val(f, v)?),
+                        "--test-cmd" => test_cmd = Some(c.val(f, v)?),
+                        "--problem" => problem = c.val(f, v)?,
+                        "--timeout-s" => timeout_s = c.parse_num(f, v)?,
+                        "--db" => db = PathBuf::from(c.val(f, v)?),
+                        "--stage-b" => stage_b = parse_bool_flag(f, v)?,
+                        _ if Self::try_global(f, v, &mut c, &mut cfg, &mut json, &mut ov)? => {}
+                        _ => {
+                            return Err(parse_err(format!("unexpected option '{f}' for `verify`")));
+                        }
+                    }
+                }
+                Commands::Verify {
+                    repo,
+                    test_cmd: req_arg(test_cmd, "--test-cmd")?,
+                    problem,
+                    timeout_s,
+                    db,
+                    stage_b,
+                }
+            }
+            "run" | "solve" => Self::parse_run(&mut c, &mut cfg, &mut json, &mut ov)?,
+            "sessions" => {
+                let (mut db, mut limit) = (PathBuf::from(".evitern/ledger.sqlite"), 20usize);
+                while let Some(arg) = c.next() {
+                    let (f, v) = split_flag(&arg);
+                    match f {
+                        "-h" | "--help" => return Err(ParseExit::Help(help_sub("sessions"))),
+                        "--db" => db = PathBuf::from(c.val(f, v)?),
+                        "--limit" => limit = c.parse_num(f, v)?,
+                        _ if Self::try_global(f, v, &mut c, &mut cfg, &mut json, &mut ov)? => {}
+                        _ => {
+                            return Err(parse_err(format!(
+                                "unexpected option '{f}' for `sessions`"
+                            )));
+                        }
+                    }
+                }
+                Commands::Sessions { db, limit }
+            }
+            "audit" => {
+                let sub_a = c.next().ok_or(ParseExit::Help(help_sub("audit")))?;
+                let (mut db, mut keep_sessions) =
+                    (PathBuf::from(".evitern/ledger.sqlite"), 20usize);
+                while let Some(arg) = c.next() {
+                    let (f, v) = split_flag(&arg);
+                    match f {
+                        "-h" | "--help" => return Err(ParseExit::Help(help_sub("audit"))),
+                        "--db" => db = PathBuf::from(c.val(f, v)?),
+                        "--keep-sessions" => keep_sessions = c.parse_num(f, v)?,
+                        _ if Self::try_global(f, v, &mut c, &mut cfg, &mut json, &mut ov)? => {}
+                        _ => return Err(parse_err(format!("unexpected option '{f}' for `audit`"))),
+                    }
+                }
+                let kind = match sub_a.as_str() {
+                    "verify" => AuditCommands::Verify { db },
+                    "gc" => AuditCommands::Gc { db, keep_sessions },
+                    o => return Err(parse_err(format!("unknown audit subcommand '{o}'"))),
+                };
+                Commands::Audit { kind }
+            }
+            "bundle" => {
+                let (mut sid, mut out, mut db) =
+                    (None, None, PathBuf::from(".evitern/ledger.sqlite"));
+                while let Some(arg) = c.next() {
+                    if arg.len() > 1 && arg.starts_with('-') {
+                        let (f, v) = split_flag(&arg);
+                        match f {
+                            "-h" | "--help" => return Err(ParseExit::Help(help_sub("bundle"))),
+                            "--out" => out = Some(PathBuf::from(c.val(f, v)?)),
+                            "--db" => db = PathBuf::from(c.val(f, v)?),
+                            _ if Self::try_global(f, v, &mut c, &mut cfg, &mut json, &mut ov)? => {}
+                            _ => {
+                                return Err(parse_err(format!(
+                                    "unexpected option '{f}' for `bundle`"
+                                )));
+                            }
+                        }
+                    } else if sid.is_none() {
+                        sid = Some(arg);
+                    } else {
+                        return Err(parse_err(format!(
+                            "unexpected positional argument '{arg}' for `bundle`"
+                        )));
+                    }
+                }
+                Commands::Bundle {
+                    session_id: req_arg(sid, "<SESSION_ID>")?,
+                    out: req_arg(out, "--out")?,
+                    db,
+                }
+            }
+            other => return Err(parse_err(format!("unknown command '{other}'"))),
+        };
+        Ok(Self {
+            config: cfg,
+            json,
+            ov,
+            command,
+        })
+    }
+
+    fn try_global(
+        f: &str,
+        v: Option<&str>,
+        c: &mut ArgCursor,
+        cfg: &mut PathBuf,
+        json: &mut bool,
+        ov: &mut OverrideArgs,
+    ) -> std::result::Result<bool, ParseExit> {
+        match f {
+            "--config" => *cfg = PathBuf::from(c.val(f, v)?),
+            "--json" => *json = parse_bool_flag(f, v)?,
+            "--orchestration-mode" => ov.orchestration_mode = Some(c.val(f, v)?),
+            "--output-style" => ov.output_style = Some(c.val(f, v)?),
+            _ => {
+                for r in ["coordinator", "reviewer", "worker", "system1"] {
+                    for (idx, suf) in [(0, "provider"), (1, "model"), (2, "effort")] {
+                        if f == format!("--{r}-{suf}") {
+                            ov.roles.entry(r.into()).or_default()[idx] = Some(c.val(f, v)?);
+                            return Ok(true);
+                        }
+                    }
+                }
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn parse_init(
+        c: &mut ArgCursor,
+        cfg: &mut PathBuf,
+        json: &mut bool,
+        ov: &mut OverrideArgs,
+    ) -> std::result::Result<Commands, ParseExit> {
+        let mut a = InitArgs {
+            mode: "solo".into(),
+            ..InitArgs::default()
+        };
+        while let Some(arg) = c.next() {
+            let (f, v) = split_flag(&arg);
+            match f {
+                "-h" | "--help" => return Err(ParseExit::Help(help_sub("init"))),
+                "--non-interactive" => a.non_interactive = parse_bool_flag(f, v)?,
+                "--mode" => a.mode = c.val(f, v)?,
+                "--verify" => a.verify = parse_bool_flag(f, v)?,
+                "--discover-models" => a.discover_models = parse_bool_flag(f, v)?,
+                "--provider" => a.provider = Some(c.val(f, v)?),
+                "--protocol" => a.protocol = Some(c.val(f, v)?),
+                "--base-url" => a.base_url = Some(c.val(f, v)?),
+                "--auth-mode" => a.auth_mode = Some(c.val(f, v)?),
+                "--api-key-env" => a.api_key_env = Some(c.val(f, v)?),
+                "--api-key" => a.api_key = Some(c.val(f, v)?),
+                "--usage-endpoint" => a.usage_endpoint = Some(c.val(f, v)?),
+                "--session-header" => a.session_header = Some(c.val(f, v)?),
+                "--coordinator-model" => a.coordinator_model = Some(c.val(f, v)?),
+                "--coordinator-effort" => a.coordinator_effort = Some(c.val(f, v)?),
+                "--reviewer-model" => a.reviewer_model = Some(c.val(f, v)?),
+                "--worker-model" => a.worker_model = Some(c.val(f, v)?),
+                "--worker-provider" => a.worker_provider = Some(c.val(f, v)?),
+                "--worker-base-url" => a.worker_base_url = Some(c.val(f, v)?),
+                "--worker-api-key-env" => a.worker_api_key_env = Some(c.val(f, v)?),
+                "--system1-model" => a.system1_model = Some(c.val(f, v)?),
+                "--system1-base-url" => a.system1_base_url = Some(c.val(f, v)?),
+                "--system1-api-key-env" => a.system1_api_key_env = Some(c.val(f, v)?),
+                "--system1-protocol" => a.system1_protocol = Some(c.val(f, v)?),
+                _ if Self::try_global(f, v, c, cfg, json, ov)? => {}
+                _ => return Err(parse_err(format!("unexpected option '{f}' for `init`"))),
+            }
+        }
+        Ok(Commands::Init(Box::new(a)))
+    }
+
+    fn parse_run(
+        c: &mut ArgCursor,
+        cfg: &mut PathBuf,
+        json: &mut bool,
+        ov: &mut OverrideArgs,
+    ) -> std::result::Result<Commands, ParseExit> {
+        let mut o = HeadlessOpts::default();
+        let (mut prompt, mut positional_only) = (None, false);
+        while let Some(arg) = c.next() {
+            if !positional_only && arg == "--" {
+                positional_only = true;
+                continue;
+            }
+            if !positional_only && arg.len() > 1 && arg.starts_with('-') {
+                let (f, v) = split_flag(&arg);
+                match f {
+                    "-h" | "--help" => return Err(ParseExit::Help(help_sub("run"))),
+                    "--repo" => o.repo = PathBuf::from(c.val(f, v)?),
+                    "--db" => o.db = PathBuf::from(c.val(f, v)?),
+                    "--max-turns" => o.max_turns = c.parse_num(f, v)?,
+                    "--timeout-s" => o.timeout_s = c.parse_num(f, v)?,
+                    "-c" | "--resume" => o.resume = Some(c.opt_val_or(v, "latest")),
+                    "--test-cmd" => o.test_cmd = Some(c.val(f, v)?),
+                    "--stage-b" => o.stage_b = parse_bool_flag(f, v)?,
+                    "--trace-jsonl" => o.trace_jsonl = Some(PathBuf::from(c.val(f, v)?)),
+                    "--verify-reserve-s" => o.verify_reserve_s = c.parse_num(f, v)?,
+                    "--reasoning-effort" => o.reasoning_effort = Some(c.val(f, v)?),
+                    "--frontier-model" => o.frontier_model = Some(c.val(f, v)?),
+                    "--no-sandbox" => o.no_sandbox = parse_bool_flag(f, v)?,
+                    "--hermetic" => o.hermetic = parse_bool_flag(f, v)?,
+                    _ if Self::try_global(f, v, c, cfg, json, ov)? => {}
+                    _ => return Err(parse_err(format!("unexpected option '{f}' for `run`"))),
+                }
+            } else if prompt.is_none() {
+                prompt = Some(arg);
+            } else {
+                return Err(parse_err(format!(
+                    "unexpected positional argument '{arg}' for `run`"
+                )));
+            }
+        }
+        o.raw_prompt = req_arg(prompt, "<PROMPT>")?;
+        Ok(Commands::Run(Box::new(o)))
+    }
+}
+
+fn build_rt() -> Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| EviternError::Runtime(format!("tokio runtime init: {e}")))
+}
+
+fn main() {
+    let mut raw = std::env::args();
+    let _bin = raw.next();
+    let first = raw.next();
+    let second = raw.next();
+    if second.is_none() {
+        match first.as_deref() {
+            Some("-V" | "--version") => {
+                println!("evitern {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
+            Some("-h" | "--help") | None => {
+                print!("{HELP_MAIN}");
+                return;
+            }
+            _ => {}
+        }
+    }
+    let argv: Vec<String> = std::env::args().collect();
+    match Cli::try_parse_from(argv) {
+        Ok(cli) => {
+            if let Err(e) = run(cli) {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        }
+        Err(ParseExit::Version) => println!("evitern {}", env!("CARGO_PKG_VERSION")),
+        Err(ParseExit::Help(h)) => print!("{h}"),
+        Err(ParseExit::Err(e)) => {
+            eprintln!("error: {e}");
+            std::process::exit(2);
+        }
+    }
+}
+
+pub(crate) fn apply_overrides(cfg: &mut Config, ov: &OverrideArgs) -> Result<()> {
+    if let Some(m) = ov.orchestration_mode.as_deref() {
         cfg.orchestration.mode = parse_mode(m)?;
     }
-    if let Some(s) = &ov.output_style {
+    if let Some(s) = ov.output_style.as_deref() {
         cfg.output_style = parse_style(s)?;
     }
-    let r = &mut cfg.roles;
-    override_role(
-        &mut r.coordinator,
-        ov.coordinator_provider.as_deref(),
-        ov.coordinator_model.as_deref(),
-        ov.coordinator_effort.as_deref(),
-    )?;
-    override_role(
-        &mut r.reviewer,
-        ov.reviewer_provider.as_deref(),
-        ov.reviewer_model.as_deref(),
-        ov.reviewer_effort.as_deref(),
-    )?;
-    override_role(
-        &mut r.worker,
-        ov.worker_provider.as_deref(),
-        ov.worker_model.as_deref(),
-        ov.worker_effort.as_deref(),
-    )?;
-    override_role(
-        &mut r.system1,
-        ov.system1_provider.as_deref(),
-        ov.system1_model.as_deref(),
-        None,
-    )?;
+    for (r, [p, m, e]) in &ov.roles {
+        let slot = match r.as_str() {
+            "coordinator" => &mut cfg.roles.coordinator,
+            "reviewer" => &mut cfg.roles.reviewer,
+            "worker" => &mut cfg.roles.worker,
+            "system1" => &mut cfg.roles.system1,
+            _ => continue,
+        };
+        if let Some(rb) = slot.as_mut() {
+            if let Some(pv) = p {
+                rb.provider = pv.clone();
+            }
+            if let Some(mv) = m {
+                rb.model = mv.clone();
+            }
+            if let Some(ev) = e {
+                rb.effort = Some(ReasoningEffort::parse(ev)?);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn load_cfg(path: &Path, ov: &OverrideArgs) -> Result<Config> {
+    let mut cfg = if path.exists() {
+        Config::from_toml_str(&std::fs::read_to_string(path)?)?
+    } else {
+        Config::default()
+    };
+    apply_overrides(&mut cfg, ov)?;
     Ok(cfg)
 }
 
@@ -189,350 +781,643 @@ pub(crate) fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {
     Ok(())
 }
 
-async fn run() -> Result<()> {
-    let cli = Cli::parse();
-    match &cli.command {
-        Commands::Roles { guide: true } => {
-            if cli.json {
-                print_json(&serde_json::json!({"guide": wizard::ROLES_GUIDE_TEXT}))?;
-            } else {
-                println!("{}", wizard::ROLES_GUIDE_TEXT);
-            }
-            return Ok(());
-        }
-        Commands::Chaos { kind } => return run_chaos(kind).await,
-        _ => {}
+type StageBCtx = (LlmTransport, ProviderConfig, RoleBinding, Option<String>);
+
+fn build_stage_b_ctx(
+    cfg: &Config,
+    stage_b: bool,
+    _override_role: Option<&RoleBinding>,
+) -> Result<Option<StageBCtx>> {
+    if !stage_b {
+        return Ok(None);
     }
-    let cfg = load_cfg(&cli)?;
+    let role = cfg
+        .roles
+        .reviewer
+        .clone()
+        .or_else(|| cfg.roles.coordinator.clone())
+        .ok_or_else(|| {
+            EviternError::Config("stage-b requires reviewer or coordinator role".into())
+        })?;
+    let prov = cfg
+        .providers
+        .get(&role.provider)
+        .ok_or_else(|| EviternError::UnknownProvider(role.provider.clone()))?
+        .clone();
+    let key = cfg.resolve_api_key(&role.provider)?;
+    Ok(Some((LlmTransport::new()?, prov, role, key)))
+}
+
+#[derive(Debug)]
+struct HeadlessOpts {
+    raw_prompt: String,
+    repo: PathBuf,
+    db: PathBuf,
+    max_turns: usize,
+    timeout_s: u64,
+    resume: Option<String>,
+    test_cmd: Option<String>,
+    stage_b: bool,
+    trace_jsonl: Option<PathBuf>,
+    verify_reserve_s: u64,
+    reasoning_effort: Option<String>,
+    frontier_model: Option<String>,
+    no_sandbox: bool,
+    hermetic: bool,
+    json_out: bool,
+}
+
+impl Default for HeadlessOpts {
+    fn default() -> Self {
+        Self {
+            raw_prompt: String::new(),
+            repo: PathBuf::from("."),
+            db: PathBuf::from(".evitern/ledger.sqlite"),
+            max_turns: DEFAULT_SESSION_MAX_TURNS,
+            timeout_s: 300,
+            resume: None,
+            test_cmd: None,
+            stage_b: false,
+            trace_jsonl: None,
+            verify_reserve_s: 30,
+            reasoning_effort: None,
+            frontier_model: None,
+            no_sandbox: false,
+            hermetic: false,
+            json_out: false,
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
+    if let Commands::Init(args) = cli.command {
+        let (cfg, verify, discover) = wizard::prepare_init_config(&cli.config, *args, &cli.ov)?;
+        return if verify || discover {
+            build_rt()?.block_on(wizard::finish_init_async(
+                &cli.config,
+                cfg,
+                cli.json,
+                verify,
+                discover,
+            ))
+        } else {
+            wizard::finish_init_sync(&cli.config, &cfg, cli.json)
+        };
+    }
+    let cfg = load_cfg(&cli.config, &cli.ov)?;
     match cli.command {
-        Commands::Init(args) => {
-            let _ = wizard::run_init_wizard(&cli.config, *args, cli.json).await?;
-        }
-        Commands::Roles { .. } => {
-            print_json(&cfg.roles)?;
-            for w in cfg.anti_inversion_warnings() {
-                eprintln!("{w}");
+        Commands::Init(_) => Ok(()),
+        Commands::Roles { guide } => {
+            if guide {
+                print!("{}", wizard::ROLES_GUIDE_TEXT);
+            } else if cli.json {
+                print_json(&cfg.roles)?;
+            } else {
+                println!("{:#?}", cfg.roles);
             }
+            Ok(())
         }
-        Commands::Tui { db } => tui::run_tui_loop(&cfg, &mut DurableStepLedger::open(&db)?)?,
-        Commands::Codemode { code, workspace } => {
-            let s1 = cfg
-                .roles
-                .system1
-                .clone()
-                .map(|r| -> Result<_> {
-                    let p = cfg
-                        .providers
-                        .get(&r.provider)
-                        .ok_or_else(|| EviternError::UnknownProvider(r.provider.clone()))?
-                        .clone();
-                    Ok(System1Client::new(
-                        LlmTransport::new()?,
-                        p,
-                        r.clone(),
-                        cfg.resolve_api_key(&r.provider)?,
-                        4,
-                    ))
-                })
-                .transpose()?;
-            let eng = CodemodeEngine::new(
-                CodemodeConfig::for_workspace(workspace),
-                McpRegistry::new(200_000)?,
-                s1,
-            )?;
-            print_json(&eng.eval_script(&code)?)?;
+        Commands::Tui {
+            db,
+            resume,
+            attach,
+            repo,
+            no_sandbox,
+        } => {
+            if let Some(sid) = attach {
+                return build_rt()?.block_on(run_attach_stream(&repo, &sid, 0, cli.json));
+            }
+            if !std::io::stdout().is_terminal() {
+                return Err(EviternError::Config(
+                    "tui requires an interactive TTY".into(),
+                ));
+            }
+            let mut ledger = DurableStepLedger::open(&db)?;
+            build_rt()?.block_on(tui::run_tui_loop(
+                &cfg,
+                &mut ledger,
+                repo,
+                resume,
+                Some(db),
+                no_sandbox,
+            ))
+        }
+        Commands::Daemon {
+            repo,
+            db,
+            status,
+            stop,
+        } => build_rt()?.block_on(run_daemon_cmd(cfg, repo, db, (status, stop, cli.json))),
+        Commands::Attach {
+            session_id,
+            repo,
+            since_seq,
+        } => build_rt()?.block_on(run_attach_stream(&repo, &session_id, since_seq, cli.json)),
+        Commands::Serve {
+            acp,
+            repo,
+            db,
+            no_sandbox,
+        } => {
+            if !acp {
+                return Err(EviternError::Config(
+                    "pass --acp to run stdio ACP server".into(),
+                ));
+            }
+            build_rt()?.block_on(acp::run_acp_stdio(cfg, repo, db, no_sandbox))
+        }
+        Commands::Codemode {
+            code,
+            workspace,
+            db,
+            no_sandbox,
+        } => {
+            #[cfg(feature = "codemode")]
+            {
+                let ctx_w = cfg
+                    .roles
+                    .coordinator
+                    .as_ref()
+                    .and_then(|r| r.context_window)
+                    .unwrap_or(DEFAULT_CONTEXT_WINDOW_TOKENS);
+                let mut mcp = McpRegistry::new(ctx_w)?;
+                let inv = if cfg.mcp_servers.is_empty() {
+                    None
+                } else {
+                    build_rt()?.block_on(tui::connect_mcp_invoker(&cfg, &mut mcp))
+                };
+                mcp.seal_initial_catalog()?;
+                let mut ccfg = CodemodeConfig::for_workspace(workspace);
+                ccfg.host_cmd_timeout_cap_s = cfg.orchestration.host_cmd_timeout_cap_s;
+                let mut eng = CodemodeEngine::new(ccfg, mcp)?.with_sandbox(!no_sandbox);
+                if let Some(i) = inv {
+                    eng = eng.with_mcp_invoker(i);
+                }
+                if let Some(lp) = db {
+                    eng = eng.with_ledger_path(lp);
+                }
+                print_json(&eng.eval_script(&code)?)
+            }
+            #[cfg(not(feature = "codemode"))]
+            {
+                let _ = (code, workspace, db, no_sandbox);
+                Err(EviternError::Config(
+                    "codemode feature is disabled in this build".into(),
+                ))
+            }
         }
         Commands::Verify {
             repo,
             test_cmd,
             problem,
             timeout_s,
+            db,
+            stage_b,
+            ..
         } => {
-            let mut l = DurableStepLedger::open_in_memory()?;
-            l.admit_session("verify", "verify-req", "h0")?;
+            let rt = build_rt()?;
+            let mut l = DurableStepLedger::open(&db)?;
+            let sid = format!("verify-{}", unique_id());
+            let sb = build_stage_b_ctx(&cfg, stage_b, None)?;
             let dl = DeadlineWatch::with_timeout(Duration::from_secs(timeout_s));
-            let out = run_two_stage_verifier(
+            l.admit_session(&sid, &format!("req-{sid}"), "h0")?;
+            let rev = sb.as_ref().map(|(tr, p, r, k)| (tr, p, r, k.as_deref()));
+            let out = rt.block_on(run_two_stage_verifier(
                 &repo,
                 &l,
-                "verify",
+                &sid,
                 &problem,
                 &test_cmd,
                 timeout_s,
-                None,
+                rev,
                 Some(&dl),
-            )
-            .await?;
+            ))?;
+            let _ = l.update_session_phase(
+                &sid,
+                if out.approved {
+                    TaskPhase::Completed
+                } else {
+                    TaskPhase::Interrupted
+                },
+            );
             print_json(&out)?;
             if !out.approved {
-                return Err(EviternError::VerifierRejected(
-                    "verifier rejected patch".into(),
-                ));
+                return Err(EviternError::VerifierRejected("verifier rejected".into()));
             }
+            Ok(())
         }
-        Commands::Probe(args) => run_live_probe(*args).await?,
-        Commands::Chaos { .. } => unreachable!(),
-    }
-    Ok(())
-}
-
-fn chk_chaos<T: serde::Serialize>(r: &T, ok: bool, msg: &str) -> Result<()> {
-    print_json(r)?;
-    if ok {
-        Ok(())
-    } else {
-        Err(EviternError::Runtime(msg.into()))
-    }
-}
-async fn run_chaos(kind: &ChaosCommands) -> Result<()> {
-    match kind {
-        ChaosCommands::Sigkill { iterations } => {
-            let r = chaos::run_sigkill_chaos(*iterations)?;
-            chk_chaos(
-                &r,
-                r.duplicate_non_idempotent_effects == 0
-                    && r.sqlite_integrity_failures == 0
-                    && r.prefix_sha256_mismatches == 0,
-                "SIGKILL chaos failed",
-            )
+        Commands::Run(mut o) => {
+            o.json_out = cli.json;
+            build_rt()?.block_on(run_headless(&cfg, *o))
         }
-        ChaosCommands::SigkillWorker {
-            db,
-            log,
-            call_id,
-            crash_point,
-        } => chaos::run_sigkill_child_worker(db, log, call_id, crash_point),
-        ChaosCommands::Deadline => {
-            let r = chaos::run_deadline_chaos().await?;
-            chk_chaos(&r, r.passed, "deadline chaos failed")
-        }
-        ChaosCommands::WindowFreeze => {
-            let r = chaos::run_window_freeze_chaos()?;
-            chk_chaos(&r, r.passed, "window-freeze chaos failed")
-        }
-    }
-}
-
-fn override_role(
-    slot: &mut Option<RoleBinding>,
-    prov: Option<&str>,
-    model: Option<&str>,
-    effort: Option<&str>,
-) -> Result<()> {
-    if prov.is_none() && model.is_none() && effort.is_none() {
-        return Ok(());
-    }
-    let eff = effort.map(ReasoningEffort::parse).transpose()?;
-    if let Some(ex) = slot {
-        if let Some(p) = prov {
-            ex.provider = p.into();
-        }
-        if let Some(m) = model {
-            ex.model = m.into();
-        }
-        if eff.is_some() {
-            ex.effort = eff;
-        }
-        return Ok(());
-    }
-    let p = prov
-        .ok_or_else(|| EviternError::Config("need provider".into()))?
-        .into();
-    let m = model
-        .ok_or_else(|| EviternError::Config("need model".into()))?
-        .into();
-    *slot = Some(RoleBinding::new(p, m, eff));
-    Ok(())
-}
-
-fn msg(role: &str, content: impl Into<String>) -> ChatMessage {
-    ChatMessage {
-        role: role.into(),
-        content: content.into(),
-    }
-}
-
-async fn run_live_probe(a: ProbeArgs) -> Result<()> {
-    if a.turns == 0 || a.workers == 0 || a.seed_tokens == 0 {
-        return Err(EviternError::Config(
-            "probe --turns, --workers, and --seed-tokens must each be >= 1".into(),
-        ));
-    }
-    let key = std::env::var(&a.api_key_env)
-        .map_err(|_| EviternError::Config(format!("env '{}' unset", a.api_key_env)))?;
-    let mut headers = BTreeMap::new();
-    for h in &a.headers {
-        let (k, v) = h
-            .split_once('=')
-            .ok_or_else(|| EviternError::Config(format!("bad header '{h}'")))?;
-        let k = k.trim();
-        if k.is_empty() {
-            return Err(EviternError::Config(format!("empty header name in '{h}'")));
-        }
-        headers.insert(k.into(), v.trim().into());
-    }
-    let prov = ProviderConfig {
-        protocol: parse_proto(&a.protocol)?,
-        base_url: a.base_url,
-        auth_mode: AuthMode::ApiKey,
-        api_key_env: Some(a.api_key_env),
-        headers,
-        ..ProviderConfig::default()
-    };
-    let mut role = RoleBinding::new(
-        "probe".into(),
-        a.model.clone(),
-        a.effort
-            .as_deref()
-            .map(ReasoningEffort::parse)
-            .transpose()?,
-    );
-    (
-        role.context_window,
-        role.max_output_tokens,
-        role.forbids_sampling_params,
-    ) = (Some(1_000_000), Some(128_000), a.forbids_sampling_params);
-    let (tr, sid) = (LlmTransport::new()?, format!("probe-{}", unique_id()));
-    let mut corpus = String::with_capacity(a.seed_tokens * 4);
-    for i in 0..(a.seed_tokens / 16).max(1) {
-        use std::fmt::Write as _;
-        let _ = writeln!(
-            &mut corpus,
-            "module_entry_{i:05}: invariant_check(epoch={i}, wal_sync=FULL, cas_blake3=verified, status=stable)"
-        );
-    }
-    let env = PromptEnvelope {
-        session_id: sid.clone(),
-        epoch_id: 1,
-        tools_json: "[]".into(),
-        system_prompt: format!("{BUILTIN_SYSTEM_PROMPT}\n\nReference corpus:\n{corpus}"),
-        frozen_memory_view: String::new(),
-        sealed_optchat_blocks: vec![PrefixBlock {
-            label: "seed".into(),
-            content: "seed_ready".into(),
-        }],
-        raw_followup: vec![],
-    };
-    let ck = StickyKeyPool::new(sid, 1, env.epoch_header_sha256(), 4)?
-        .prompt_cache_key()
-        .to_owned();
-    let out = match a.kind.as_str() {
-        "seeded-kv" | "cold-kv" => {
-            let (mut msgs, mut us, mut gcd) = (
-                vec![msg("system", env.system_prompt.clone())],
-                Vec::new(),
-                GcdDetector::new(1),
-            );
-            for t in 0..a.turns {
-                msgs.push(msg(
-                    "user",
-                    format!("Turn {t}: Reply with exactly 'ACK-{t}' and nothing else."),
-                ));
-                let mut req = LlmRequest::simple(msgs.clone(), 32, true);
-                req.prompt_cache_key = Some(ck.clone());
-                let r = tr.send(&prov, &role, Some(&key), &req, None).await?;
-                gcd.observe(r.usage.cached_tokens);
-                us.push(r.usage);
-                msgs.push(msg("assistant", r.text));
-                if t == 0 {
-                    tokio::time::sleep(Duration::from_millis(1_500)).await;
+        Commands::Sessions { db, limit } => {
+            let l = DurableStepLedger::open(&db)?;
+            let rows = l.list_sessions(limit)?;
+            if cli.json {
+                print_json(&rows)?;
+            } else {
+                for r in rows {
+                    println!("{} | {:?} | epoch={}", r.session_id, r.phase, r.epoch_id);
                 }
             }
-            let m = compute_kv_metrics(&us);
-            serde_json::json!({"probe": a.kind, "model": a.model, "turns": us, "raw_warm_kv_hit_pct": m.raw_warm_kv_hit_ratio * 100.0, "discrete_ceiling_pct": m.discrete_ceiling_ratio * 100.0, "kv_efficiency_pct": m.kv_efficiency_ratio * 100.0, "gcd_state": gcd.state(), "gcd_page_size": gcd.detected_page_size(), "prompt_cache_key": ck})
+            Ok(())
         }
-        "swarm-fanout" => {
-            let w0 = WarmupState::Cold.start_single_flight("warmup-0".into())?;
-            let mut wr = LlmRequest::simple(
-                vec![
-                    msg("system", env.system_prompt.clone()),
-                    msg("user", "Warmup ping. Reply: WARM"),
-                ],
-                16,
-                false,
-            );
-            wr.prompt_cache_key = Some(ck.clone());
-            let (wu, ws) = (
-                tr.send(&prov, &role, Some(&key), &wr, None).await?.usage,
-                w0.complete_warmup(env.prefix_sha256())?,
-            );
-            let mut hs = Vec::new();
-            for idx in 0..a.workers {
-                let (t, p, r, k, sys, kc) = (
-                    tr.clone(),
-                    prov.clone(),
-                    role.clone(),
-                    key.clone(),
-                    env.system_prompt.clone(),
-                    ck.clone(),
-                );
-                hs.push(tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(WarmupState::propagation_stagger_ms(
-                        idx,
-                    )))
-                    .await;
-                    let mut req = LlmRequest::simple(
-                        vec![
-                            msg("system", sys),
-                            msg(
-                                "user",
-                                format!(
-                                    "Read-only worker {idx}: confirm entry_{idx:05} with 3 words."
-                                ),
-                            ),
-                        ],
-                        32,
-                        false,
-                    );
-                    req.prompt_cache_key = Some(kc);
-                    t.send(&p, &r, Some(&k), &req, None).await
-                }));
-            }
-            let mut wus = Vec::new();
-            for h in hs {
-                wus.push(
-                    h.await
-                        .map_err(|e| EviternError::Runtime(format!("join: {e}")))??
-                        .usage,
-                );
-            }
-            let (tp, tc): (u64, u64) = (
-                wus.iter().map(|u| u.prompt_tokens).sum(),
-                wus.iter().map(|u| u.cached_tokens).sum(),
-            );
-            let pct = if tp > 0 {
-                (tc as f64 / tp as f64) * 100.0
+        Commands::Audit {
+            kind: AuditCommands::Verify { db },
+        } => {
+            let l = DurableStepLedger::open(&db)?;
+            let rep = l.verify_audit_chain()?;
+            if cli.json {
+                print_json(&serde_json::json!({ "audit_chain": rep, "valid": rep.valid }))?;
             } else {
-                0.0
-            };
-            serde_json::json!({"probe": "swarm-fanout", "warmup_state": ws, "warmup_usage": wu, "worker_usages": wus, "swarm_warm_kv_hit_pct": pct, "cold_prefill_calls": 1})
+                println!(
+                    "audit_chain: valid={} entries={} broken_at={:?}",
+                    rep.valid, rep.entries_checked, rep.broken_at_seq
+                );
+            }
+            if !rep.valid {
+                return Err(EviternError::Runtime(
+                    "audit chain verification failed".into(),
+                ));
+            }
+            Ok(())
         }
-        "sustained-decode" => {
-            let t0 = Instant::now();
-            let req = LlmRequest::simple(
-                vec![msg(
-                    "user",
-                    "Write a thorough, numbered 1,600-word Rust systems engineering checklist covering SQLite WAL durability, BLAKE3 CAS, HTTP keep-alive, and TLA+ invariants.",
-                )],
-                3_072,
-                true,
+        Commands::Audit {
+            kind: AuditCommands::Gc { db, keep_sessions },
+        } => {
+            let rep = DurableStepLedger::open(&db)?.gc_cas_and_checkpoint(keep_sessions)?;
+            if cli.json {
+                print_json(&rep)?;
+            } else {
+                println!("gc complete: {rep:?}");
+            }
+            Ok(())
+        }
+        Commands::Bundle {
+            session_id,
+            out,
+            db,
+        } => {
+            let l = DurableStepLedger::open(&db)?;
+            let scrubber = SecretScrubber::new()?;
+            let bytes = l.export_flight_bundle(&session_id, &scrubber)?;
+            atomic_write_bytes(&out, &bytes, false)?;
+            if cli.json {
+                print_json(&serde_json::json!({"ok": true, "out": out, "bytes": bytes.len()}))?;
+            } else {
+                println!("exported {} bytes -> {}", bytes.len(), out.display());
+            }
+            Ok(())
+        }
+    }
+}
+
+async fn run_daemon_cmd(cfg: Config, r: PathBuf, db: PathBuf, f: (bool, bool, bool)) -> Result<()> {
+    if f.0 {
+        let v = daemon::daemon_ping(&r).await?;
+        return if f.2 {
+            print_json(&v)
+        } else {
+            println!("{v}");
+            Ok(())
+        };
+    }
+    if f.1 {
+        let v = daemon::daemon_stop(&r).await?;
+        return if f.2 {
+            print_json(&v)
+        } else {
+            println!("{v}");
+            Ok(())
+        };
+    }
+    let (info, handle) = daemon::start_daemon(cfg, r, db).await?;
+    if f.2 {
+        print_json(&info)?;
+    } else {
+        println!("daemon listening on {} (pid={})", info.addr, info.pid);
+    }
+    handle
+        .await
+        .map_err(|e| EviternError::Runtime(format!("daemon task: {e}")))?
+}
+
+async fn run_attach_stream(repo: &Path, sid: &str, seq: u64, json: bool) -> Result<()> {
+    let mut cb = |ev: &serde_json::Value| {
+        if json {
+            println!("{ev}");
+        } else {
+            println!(
+                "[{}] {}",
+                ev["kind"].as_str().unwrap_or(""),
+                ev["body"].as_str().unwrap_or("")
             );
-            let r = tr.send(&prov, &role, Some(&key), &req, None).await?;
-            serde_json::json!({"probe": "sustained-decode", "model": a.model, "usage": r.usage, "throughput": r.throughput, "wall_ms": t0.elapsed().as_millis() as u64, "finish_reason": r.finish_reason})
         }
-        "system1" => {
-            let s1 = System1Client::new(tr, prov, role, Some(key), 4);
-            let items: Vec<String> = (0..24)
-                .map(|i| {
-                    if i == 7 || i == 19 {
-                        format!("src/ledger.rs:{i}: ERROR duplicate tool effect")
-                    } else {
-                        format!("docs/notes_{i}.md:{i}: ordinary comment")
-                    }
-                })
-                .collect();
-            serde_json::json!({"probe": "system1", "result": s1.classify("Locate SQLite crash durability errors", &items, None).await?})
-        }
-        other => return Err(EviternError::Config(format!("unknown probe '{other}'"))),
     };
-    print_json(&out)
+    let _ = daemon::daemon_attach(repo, sid, seq, &mut cb).await?;
+    Ok(())
+}
+
+async fn run_headless(cfg: &Config, o: HeadlessOpts) -> Result<()> {
+    let prompt = if o.raw_prompt == "-" {
+        let mut buf = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)?;
+        buf
+    } else {
+        o.raw_prompt.clone()
+    };
+    let mut cfg = cfg.clone();
+    if let Some(ref eff) = o.reasoning_effort {
+        let parsed = ReasoningEffort::parse(eff)?;
+        if let Some(r) = cfg.roles.coordinator.as_mut() {
+            r.effort = Some(parsed);
+        }
+    }
+    if let Some(ref m) = o.frontier_model
+        && let Some(r) = cfg.roles.coordinator.as_mut()
+    {
+        r.model = m.clone();
+    }
+    let role = cfg.coordinator_binding()?.clone();
+    let prov = cfg
+        .providers
+        .get(&role.provider)
+        .ok_or_else(|| EviternError::UnknownProvider(role.provider.clone()))?
+        .clone();
+    let api_key = cfg.resolve_api_key(&role.provider)?;
+
+    let mut ledger = DurableStepLedger::open(&o.db)?;
+    let resuming = o.resume.is_some();
+    let sid = match o.resume.as_deref() {
+        Some("latest") => ledger
+            .list_sessions(1)
+            .ok()
+            .and_then(|v| v.into_iter().next())
+            .map(|s| s.session_id)
+            .unwrap_or_else(|| format!("run-{}", unique_id())),
+        Some(s) => s.to_owned(),
+        None => format!("run-{}", unique_id()),
+    };
+    let _ = ledger.admit_session(&sid, &format!("req-{sid}"), "h0");
+    let (_, raw_mem) = ledger.materialize_memory_snapshot()?;
+    let mem_view = render_frozen_memory_with_docs(&raw_mem, &o.repo, tui::FROZEN_DOC_MAX_BYTES);
+    let _ = ledger.append_transcript(&sid, TranscriptKind::User, &prompt);
+
+    let mut mcp = McpRegistry::new(role.context_window.unwrap_or(DEFAULT_CONTEXT_WINDOW_TOKENS))?;
+    let inv = if cfg.mcp_servers.is_empty() {
+        None
+    } else {
+        tui::connect_mcp_invoker(&cfg, &mut mcp).await
+    };
+    mcp.seal_initial_catalog()?;
+
+    let mut ccfg = CodemodeConfig::for_solver(o.repo.clone(), o.hermetic);
+    ccfg.host_cmd_timeout_cap_s = cfg.orchestration.host_cmd_timeout_cap_s;
+    let mut cm = CodemodeEngine::new(ccfg, mcp.clone())?
+        .with_session_id(sid.clone())
+        .with_ledger_path(o.db.clone())
+        .with_sandbox(!o.no_sandbox);
+    if let Some(i) = inv.clone() {
+        cm = cm.with_mcp_invoker(i);
+    }
+
+    let dl = DeadlineWatch::with_timeout(Duration::from_secs(o.timeout_s.max(15)));
+    let tr = LlmTransport::new()?;
+    let swarm_parent = SwarmParentContext {
+        repo: o.repo.clone(),
+        session_id: sid.clone(),
+        epoch_id: 1,
+        epoch_header_sha256: String::new(),
+        base_messages: Vec::new(),
+        wire_tools: Some(serde_json::Value::Array(native_wire_tool_schemas(
+            !cfg.mcp_servers.is_empty(),
+            cfg!(feature = "codemode"),
+        ))),
+        system_prompt: BUILTIN_SYSTEM_PROMPT.into(),
+        mcp: mcp.clone(),
+        mcp_invoker: inv.clone(),
+        transport: tr.clone(),
+        provider: prov.clone(),
+        role: role.clone(),
+        api_key: api_key.clone(),
+        scout_binding: tui::resolve_scout_binding(&cfg),
+        ledger_path: Some(o.db.clone()),
+        no_sandbox: o.no_sandbox,
+        host_cmd_timeout_cap_s: cfg.orchestration.host_cmd_timeout_cap_s,
+        max_concurrent_workers: cfg.orchestration.max_concurrent_workers,
+        current_depth: 0,
+    };
+    let cm = cm.set_swarm_invoker(Some(tui::build_swarm_invoker(
+        swarm_parent,
+        tokio::runtime::Handle::current(),
+        Some(dl.clone()),
+        o.hermetic,
+    )));
+
+    let s_cfg = SessionConfig {
+        session_id: sid.clone(),
+        max_turns: o.max_turns.max(1),
+        verify_reserve_secs: o.verify_reserve_s.max(POST_LOOP_VERIFY_GRACE_SECS),
+        include_mcp: !cfg.mcp_servers.is_empty(),
+        include_codemode: cfg!(feature = "codemode"),
+        prompt_cache_key: Some(format!("run:{sid}")),
+        ..SessionConfig::default()
+    };
+    let mut engine = SessionEngine::new(tr, prov, role, api_key, Arc::new(cm), s_cfg);
+    let sys_prompt = format!("{BUILTIN_SYSTEM_PROMPT}\n\n{mem_view}");
+    let manifest = build_turn0_workspace_manifest_with_query(&o.repo, &ledger, &prompt);
+    engine.push_message(ChatMessage::new("system", sys_prompt));
+    if resuming && let Ok(rows) = ledger.load_session_transcript(&sid) {
+        for r in rows {
+            match r.kind {
+                TranscriptKind::User => engine.push_message(ChatMessage::new("user", r.body)),
+                TranscriptKind::Assistant => {
+                    engine.push_message(ChatMessage::new("assistant", r.body))
+                }
+                _ => {}
+            }
+        }
+    }
+    engine.push_message(ChatMessage::new("user", format!("{manifest}\n\n{prompt}")));
+
+    let trace_path = o.trace_jsonl.clone();
+    let outcome = engine
+        .run_until_done(Some(&dl), |ev| {
+            if let Some(ref tp) = trace_path
+                && let Ok(line) = serde_json::to_string(&ev)
+                && let Ok(mut f) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(tp)
+            {
+                let _ = std::io::Write::write_all(&mut f, format!("{line}\n").as_bytes());
+            }
+        })
+        .await?;
+
+    let _ = ledger.append_transcript(&sid, TranscriptKind::Assistant, &outcome.final_text);
+
+    // Independent 15s grace deadline for post-loop verification + summary flush.
+    let grace_dl = post_loop_verify_deadline(Some(&dl));
+    let mut verified: Option<bool> = None;
+    if let Some(ref tcmd) = o.test_cmd {
+        let sb = build_stage_b_ctx(&cfg, o.stage_b, None)?;
+        let rev = sb.as_ref().map(|(tr, p, r, k)| (tr, p, r, k.as_deref()));
+        let v_res = run_two_stage_verifier(
+            &o.repo,
+            &ledger,
+            &sid,
+            &prompt,
+            tcmd,
+            grace_dl.remaining().as_secs().max(1),
+            rev,
+            Some(&grace_dl),
+        )
+        .await;
+        verified = Some(v_res.is_ok_and(|v| v.approved));
+    }
+
+    let summary = serde_json::json!({
+        "kind": "summary",
+        "session_id": sid,
+        "stop_reason": outcome.reason,
+        "turns": outcome.turns,
+        "usage": outcome.total_usage,
+        "verified": verified,
+        "final_text": outcome.final_text,
+    });
+    if let Some(ref tp) = o.trace_jsonl
+        && let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(tp)
+    {
+        let _ = std::io::Write::write_all(&mut f, format!("{summary}\n").as_bytes());
+    }
+    let _ = ledger.update_session_phase(&sid, TaskPhase::Completed);
+    let _ = ledger.checkpoint_passive();
+
+    if o.json_out {
+        print_json(&summary)?;
+    } else {
+        println!("{}", outcome.final_text);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_parses_init_probe_help_version_and_equals_flags() {
+        assert!(matches!(
+            Cli::try_parse_from(["evitern", "--version"]),
+            Err(ParseExit::Version)
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["evitern", "-V"]),
+            Err(ParseExit::Version)
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["evitern", "--help"]),
+            Err(ParseExit::Help(_))
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["evitern", "-h"]),
+            Err(ParseExit::Help(_))
+        ));
+        let c = Cli::try_parse_from([
+            "evitern",
+            "--config=custom.toml",
+            "setup",
+            "--non-interactive",
+            "--mode=asymmetric",
+            "--provider",
+            "p1",
+            "--base-url=https://api.example/v1",
+            "--coordinator-model",
+            "m1",
+            "--verify",
+            "--discover-models",
+        ]);
+        assert!(matches!(
+            c,
+            Ok(Cli {
+                config,
+                command: Commands::Init(a),
+                ..
+            }) if config == std::path::Path::new("custom.toml")
+                && a.non_interactive
+                && a.mode == "asymmetric"
+                && a.verify
+                && a.discover_models
+                && a.provider.as_deref() == Some("p1")
+        ));
+    }
+
+    #[test]
+    fn cli_parses_daemon_and_attach_subcommands() {
+        let d = Cli::try_parse_from(["evitern", "daemon", "--repo", "r1", "--db", "d1.sqlite"]);
+        assert!(matches!(
+            d,
+            Ok(Cli {
+                command: Commands::Daemon {
+                    ref repo,
+                    ref db,
+                    status: false,
+                    stop: false,
+                },
+                ..
+            }) if repo == &PathBuf::from("r1") && db == &PathBuf::from("d1.sqlite")
+        ));
+        let st = Cli::try_parse_from(["evitern", "daemon", "--status"]);
+        assert!(matches!(
+            st,
+            Ok(Cli {
+                command: Commands::Daemon {
+                    status: true,
+                    stop: false,
+                    ..
+                },
+                ..
+            })
+        ));
+        let sp = Cli::try_parse_from(["evitern", "daemon", "--stop"]);
+        assert!(matches!(
+            sp,
+            Ok(Cli {
+                command: Commands::Daemon {
+                    status: false,
+                    stop: true,
+                    ..
+                },
+                ..
+            })
+        ));
+        let ta = Cli::try_parse_from(["evitern", "tui", "--attach", "sess-42", "--repo", "r2"]);
+        assert!(matches!(
+            ta,
+            Ok(Cli {
+                command: Commands::Tui { attach: Some(ref s), ref repo, .. },
+                ..
+            }) if s == "sess-42" && repo == &PathBuf::from("r2")
+        ));
+        let at = Cli::try_parse_from([
+            "evitern",
+            "attach",
+            "sess-99",
+            "--repo",
+            "r3",
+            "--since-seq",
+            "5",
+        ]);
+        assert!(matches!(
+            at,
+            Ok(Cli {
+                command: Commands::Attach { ref session_id, ref repo, since_seq: 5 },
+                ..
+            }) if session_id == "sess-99" && repo == &PathBuf::from("r3")
+        ));
+    }
 }

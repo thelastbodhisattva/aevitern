@@ -1,0 +1,15 @@
+diff --git a/internal/resolver/dns/dns_resolver.go b/internal/resolver/dns/dns_resolver.go
+index c102419..c33b73c 100644
+--- a/internal/resolver/dns/dns_resolver.go
++++ b/internal/resolver/dns/dns_resolver.go
+@@ -268,7 +268,9 @@ func (d *dnsResolver) watcher() {
+ 			d.retryCount = 0
+ 			d.t.Reset(d.freq)
+ 		}
+-		d.cc.NewServiceConfig(sc)
++		if sc != "" {
++			d.cc.NewServiceConfig(sc)
++		}
+ 		d.cc.NewAddress(result)
+ 
+ 		// Sleep to prevent excessive re-resolutions. Incoming resolution requests

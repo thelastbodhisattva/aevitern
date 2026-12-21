@@ -1,0 +1,95 @@
+diff --git a/balancer/grpclb/grpclb.go b/balancer/grpclb/grpclb.go
+index 9e65283..c80f5a5 100644
+--- a/balancer/grpclb/grpclb.go
++++ b/balancer/grpclb/grpclb.go
+@@ -229,6 +229,10 @@ type lbBalancer struct {
+ 	subConns map[resolver.Address]balancer.SubConn   // Used to new/remove SubConn.
+ 	scStates map[balancer.SubConn]connectivity.State // Used to filter READY SubConns.
+ 	picker   balancer.Picker
++	// serverListNext is the index of the next server to pick in
++	// fullServerList. It's kept across picker regenerations caused by SubConn
++	// state changes, and only reset when a new serverlist is received.
++	serverListNext int
+ 	// Support fallback to resolved backend addresses if there's no response
+ 	// from remote balancer within fallbackTimeout.
+ 	fallbackTimerExpired bool
+@@ -243,8 +247,13 @@ type lbBalancer struct {
+ // it. The picker
+ //  - always returns ErrTransientFailure if the balancer is in TransientFailure,
+ //  - does two layer roundrobin pick otherwise.
++// The drop index from the previous picker is kept unless resetDrop is true.
+ // Caller must hold lb.mu.
+-func (lb *lbBalancer) regeneratePicker() {
++func (lb *lbBalancer) regeneratePicker(resetDrop bool) {
++	if resetDrop {
++		// The serverlist was updated, so the old drop index is meaningless.
++		lb.serverListNext = 0
++	}
+ 	if lb.state == connectivity.TransientFailure {
+ 		lb.picker = &errPicker{err: balancer.ErrTransientFailure}
+ 		return
+@@ -269,10 +278,22 @@ func (lb *lbBalancer) regeneratePicker() {
+ 		lb.picker = &rrPicker{subConns: readySCs}
+ 		return
+ 	}
++	if !resetDrop {
++		// Keep the drop index from the previous picker. Otherwise drops would
++		// be reset on every SubConn state change, which skews the drop
++		// distribution.
++		if oldPicker, ok := lb.picker.(*lbPicker); ok {
++			lb.serverListNext = oldPicker.serverListIndex()
++		}
++	}
++	if lb.serverListNext >= len(lb.fullServerList) {
++		lb.serverListNext = 0
++	}
+ 	lb.picker = &lbPicker{
+-		serverList: lb.fullServerList,
+-		subConns:   readySCs,
+-		stats:      lb.clientStats,
++		serverList:     lb.fullServerList,
++		serverListNext: lb.serverListNext,
++		subConns:       readySCs,
++		stats:          lb.clientStats,
+ 	}
+ }
+ 
+@@ -306,7 +327,7 @@ func (lb *lbBalancer) HandleSubConnStateChange(sc balancer.SubConn, s connectivi
+ 	//  - the aggregated state of balancer became non-TransientFailure from TransientFailure
+ 	if (oldS == connectivity.Ready) != (s == connectivity.Ready) ||
+ 		(lb.state == connectivity.TransientFailure) != (oldAggrState == connectivity.TransientFailure) {
+-		lb.regeneratePicker()
++		lb.regeneratePicker(false)
+ 	}
+ 
+ 	lb.cc.UpdateBalancerState(lb.state, lb.picker)
+diff --git a/balancer/grpclb/grpclb_picker.go b/balancer/grpclb/grpclb_picker.go
+index 517d2ad..8e6ee35 100644
+--- a/balancer/grpclb/grpclb_picker.go
++++ b/balancer/grpclb/grpclb_picker.go
+@@ -168,3 +168,12 @@ func (p *lbPicker) Pick(ctx context.Context, opts balancer.PickOptions) (balance
+ 	}
+ 	return sc, done, nil
+ }
++
++// serverListIndex returns the index of the next server to pick from
++// serverList. It's used to keep the drop index when the picker is regenerated
++// without a serverlist update.
++func (p *lbPicker) serverListIndex() int {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	return p.serverListNext
++}
+diff --git a/balancer/grpclb/grpclb_remote_balancer.go b/balancer/grpclb/grpclb_remote_balancer.go
+index 7b1247e..cee70aa 100644
+--- a/balancer/grpclb/grpclb_remote_balancer.go
++++ b/balancer/grpclb/grpclb_remote_balancer.go
+@@ -88,7 +88,7 @@ func (lb *lbBalancer) processServerList(l *lbpb.ServerList) {
+ 	//
+ 	// Now with cache, even if SubConn was newed/removed, there might be no
+ 	// state changes.
+-	lb.regeneratePicker()
++	lb.regeneratePicker(true)
+ 	lb.cc.UpdateBalancerState(lb.state, lb.picker)
+ }
+ 

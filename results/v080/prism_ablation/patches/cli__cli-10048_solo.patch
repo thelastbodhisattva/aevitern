@@ -1,0 +1,120 @@
+diff --git a/pkg/cmd/gist/edit/edit.go b/pkg/cmd/gist/edit/edit.go
+index 15c3f95..eb50b14 100644
+--- a/pkg/cmd/gist/edit/edit.go
++++ b/pkg/cmd/gist/edit/edit.go
+@@ -72,6 +72,10 @@ func NewCmdEdit(f *cmdutil.Factory, runF func(*EditOptions) error) *cobra.Comman
+ 				opts.SourceFile = args[1]
+ 			}
+ 
++			if opts.Selector == "" && !opts.IO.CanPrompt() {
++				return cmdutil.FlagErrorf("gist ID required when not running interactively")
++			}
++
+ 			if runF != nil {
+ 				return runF(&opts)
+ 			}
+@@ -233,7 +237,7 @@ func editRun(opts *EditOptions) error {
+ 			if len(candidates) == 1 {
+ 				filename = candidates[0]
+ 			} else {
+-				if !opts.IO.CanPrompt() {
++				if opts.Prompter == nil || !opts.IO.CanPrompt() {
+ 					return errors.New("unsure what file to edit; either specify --filename or run interactively")
+ 				}
+ 				result, err := opts.Prompter.Select("Edit which file?", "", candidates)
+diff --git a/pkg/cmd/gist/edit/edit_test.go b/pkg/cmd/gist/edit/edit_test.go
+index 8292854..51b98fa 100644
+--- a/pkg/cmd/gist/edit/edit_test.go
++++ b/pkg/cmd/gist/edit/edit_test.go
+@@ -40,6 +40,7 @@ func TestNewCmdEdit(t *testing.T) {
+ 		name     string
+ 		cli      string
+ 		wants    EditOptions
++		nontty   bool
+ 		wantsErr bool
+ 	}{
+ 		{
+@@ -100,11 +101,25 @@ func TestNewCmdEdit(t *testing.T) {
+ 			cli:      "123 --filename cool.md --remove great.md",
+ 			wantsErr: true,
+ 		},
++		{
++			name:     "no ID supplied, nontty",
++			cli:      "",
++			nontty:   true,
++			wantsErr: true,
++		},
+ 	}
+ 
+ 	for _, tt := range tests {
+ 		t.Run(tt.name, func(t *testing.T) {
+-			f := &cmdutil.Factory{}
++			ios, _, _, _ := iostreams.Test()
++			if !tt.nontty {
++				ios.SetStdinTTY(true)
++				ios.SetStdoutTTY(true)
++			}
++
++			f := &cmdutil.Factory{
++				IOStreams: ios,
++			}
+ 
+ 			argv, err := shlex.Split(tt.cli)
+ 			assert.NoError(t, err)
+diff --git a/pkg/cmd/gist/view/view.go b/pkg/cmd/gist/view/view.go
+index 386635c..56e9651 100644
+--- a/pkg/cmd/gist/view/view.go
++++ b/pkg/cmd/gist/view/view.go
+@@ -54,6 +54,10 @@ func NewCmdView(f *cmdutil.Factory, runF func(*ViewOptions) error) *cobra.Comman
+ 				opts.Selector = args[0]
+ 			}
+ 
++			if opts.Selector == "" && !opts.IO.CanPrompt() {
++				return cmdutil.FlagErrorf("gist ID required when not running interactively")
++			}
++
+ 			if !opts.IO.IsStdoutTTY() {
+ 				opts.Raw = true
+ 			}
+diff --git a/pkg/cmd/gist/view/view_test.go b/pkg/cmd/gist/view/view_test.go
+index 25ae1ba..33d6654 100644
+--- a/pkg/cmd/gist/view/view_test.go
++++ b/pkg/cmd/gist/view/view_test.go
+@@ -24,6 +24,7 @@ func TestNewCmdView(t *testing.T) {
+ 		cli   string
+ 		wants ViewOptions
+ 		tty   bool
++		wantsErr bool
+ 	}{
+ 		{
+ 			name: "tty no arguments",
+@@ -75,11 +76,18 @@ func TestNewCmdView(t *testing.T) {
+ 				ListFiles: true,
+ 			},
+ 		},
++		{
++			name:    "nontty no ID supplied",
++			cli:     "",
++			tty:     false,
++			wantsErr: true,
++		},
+ 	}
+ 
+ 	for _, tt := range tests {
+ 		t.Run(tt.name, func(t *testing.T) {
+ 			ios, _, _, _ := iostreams.Test()
++			ios.SetStdinTTY(tt.tty)
+ 			ios.SetStdoutTTY(tt.tty)
+ 
+ 			f := &cmdutil.Factory{
+@@ -100,6 +108,10 @@ func TestNewCmdView(t *testing.T) {
+ 			cmd.SetErr(&bytes.Buffer{})
+ 
+ 			_, err = cmd.ExecuteC()
++			if tt.wantsErr {
++				assert.Error(t, err)
++				return
++			}
+ 			assert.NoError(t, err)
+ 
+ 			assert.Equal(t, tt.wants.Raw, gotOpts.Raw)

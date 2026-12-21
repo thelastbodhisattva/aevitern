@@ -1,0 +1,30 @@
+diff --git a/pkg/cmd/gist/edit/edit.go b/pkg/cmd/gist/edit/edit.go
+index 15c3f95..21d2961 100644
+--- a/pkg/cmd/gist/edit/edit.go
++++ b/pkg/cmd/gist/edit/edit.go
+@@ -72,6 +72,10 @@ func NewCmdEdit(f *cmdutil.Factory, runF func(*EditOptions) error) *cobra.Comman
+ 				opts.SourceFile = args[1]
+ 			}
+ 
++			if opts.Selector == "" && !opts.IO.CanPrompt() {
++				return cmdutil.FlagErrorf("id or url argument required in non-interactive mode")
++			}
++
+ 			if runF != nil {
+ 				return runF(&opts)
+ 			}
+diff --git a/pkg/cmd/gist/view/view.go b/pkg/cmd/gist/view/view.go
+index 386635c..c5ac91a 100644
+--- a/pkg/cmd/gist/view/view.go
++++ b/pkg/cmd/gist/view/view.go
+@@ -54,6 +54,10 @@ func NewCmdView(f *cmdutil.Factory, runF func(*ViewOptions) error) *cobra.Comman
+ 				opts.Selector = args[0]
+ 			}
+ 
++			if opts.Selector == "" && !opts.IO.CanPrompt() {
++				return cmdutil.FlagErrorf("id or url argument required in non-interactive mode")
++			}
++
+ 			if !opts.IO.IsStdoutTTY() {
+ 				opts.Raw = true
+ 			}

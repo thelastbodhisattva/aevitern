@@ -2,6 +2,7 @@
 # Auto-detects CPU architecture, verifies SHA-256 before extraction, installs to
 # %LOCALAPPDATA%\Evitern\bin, and adds that folder to the user PATH if missing.
 $ErrorActionPreference = "Stop"
+$ProgressPreference = 'SilentlyContinue'
 
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.ServicePointManager]::SecurityProtocol
@@ -27,7 +28,8 @@ $ArchRaw = ""
 try {
     $ArchRaw = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToUpperInvariant()
 } catch {
-    $ArchRaw = ($env:PROCESSOR_ARCHITECTURE).ToUpperInvariant()
+    $ArchEnv = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+    $ArchRaw = ($ArchEnv).ToUpperInvariant()
 }
 
 switch ($ArchRaw) {
@@ -38,9 +40,19 @@ switch ($ArchRaw) {
 }
 
 if ([string]::IsNullOrWhiteSpace($Version) -or $Version -eq "latest" -or $Version -like "*DEFAULT_VERSION__*") {
-    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "evitern-installer" }
-    $Version = $release.tag_name
-    if ([string]::IsNullOrWhiteSpace($Version)) {
+    $latestUri = "https://github.com/$Repo/releases/latest"
+    $req = [System.Net.HttpWebRequest]::Create($latestUri)
+    $req.Method = "HEAD"
+    $req.AllowAutoRedirect = $true
+    $req.UserAgent = "evitern-installer"
+    $resp = $req.GetResponse()
+    try {
+        $finalUrl = $resp.ResponseUri.AbsoluteUri.TrimEnd('/')
+    } finally {
+        $resp.Close()
+    }
+    $Version = $finalUrl.Substring($finalUrl.LastIndexOf('/') + 1)
+    if ([string]::IsNullOrWhiteSpace($Version) -or $Version -eq "releases" -or $Version -eq "latest") {
         throw "Could not resolve latest release tag for $Repo."
     }
 }
@@ -85,18 +97,31 @@ try {
     Expand-Archive -Path $ArchivePath -DestinationPath $ExtractDir -Force
 
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-    Copy-Item -Path (Join-Path $ExtractDir "evitern.exe") -Destination (Join-Path $InstallDir "evitern.exe") -Force
+    $TargetExe = Join-Path $InstallDir "evitern.exe"
+    $OldExe = Join-Path $InstallDir "evitern.exe.old"
+    if (Test-Path $OldExe) {
+        Remove-Item -Path $OldExe -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path $TargetExe) {
+        Move-Item -Path $TargetExe -Destination $OldExe -Force
+    }
+    Copy-Item -Path (Join-Path $ExtractDir "evitern.exe") -Destination $TargetExe -Force
 
-    $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    if (-not $UserPath) { $UserPath = "" }
-    $PathEntries = $UserPath -split ';' | Where-Object { $_ -ne "" }
-    $AlreadyInPath = $PathEntries | Where-Object { $_.TrimEnd('\').Equals($InstallDir.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase) }
+    $EnvKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
+    try {
+        $UserPath = $EnvKey.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        if (-not $UserPath) { $UserPath = "" }
+        $PathEntries = $UserPath -split ';' | Where-Object { $_ -ne "" }
+        $AlreadyInPath = $PathEntries | Where-Object { $_.TrimEnd('\').Equals($InstallDir.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase) }
 
-    if (-not $AlreadyInPath) {
-        $NewUserPath = if ([string]::IsNullOrWhiteSpace($UserPath)) { $InstallDir } else { "$UserPath;$InstallDir" }
-        [Environment]::SetEnvironmentVariable("Path", $NewUserPath, "User")
-        $env:Path = "$InstallDir;$env:Path"
-        Write-Host "Added $InstallDir to your user PATH."
+        if (-not $AlreadyInPath) {
+            $NewUserPath = if ([string]::IsNullOrWhiteSpace($UserPath)) { $InstallDir } else { "$UserPath;$InstallDir" }
+            $EnvKey.SetValue("Path", $NewUserPath, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+            $env:Path = "$InstallDir;$env:Path"
+            Write-Host "Added $InstallDir to your user PATH."
+        }
+    } finally {
+        if ($EnvKey) { $EnvKey.Dispose() }
     }
 
     Write-Host "Installed evitern.exe to $(Join-Path $InstallDir 'evitern.exe')."

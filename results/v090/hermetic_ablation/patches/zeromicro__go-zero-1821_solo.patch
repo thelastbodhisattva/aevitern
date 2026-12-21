@@ -1,0 +1,132 @@
+diff --git a/rest/handler/recoverhandler.go b/rest/handler/recoverhandler.go
+index 830cea8..ce4d638 100644
+--- a/rest/handler/recoverhandler.go
++++ b/rest/handler/recoverhandler.go
+@@ -3,21 +3,125 @@ package handler
+ import (
+ 	"fmt"
+ 	"net/http"
++	"reflect"
+ 	"runtime/debug"
++	"sync"
+ 
+ 	"github.com/zeromicro/go-zero/rest/internal"
+ )
+ 
++type (
++	// RecoverHandlerFunc defines the method to customize the handling of recovered panics.
++	RecoverHandlerFunc func(w http.ResponseWriter, r *http.Request, err error)
++
++	recoverHandlerFunc func(w http.ResponseWriter, r *http.Request, result interface{})
++)
++
++var (
++	recoverHandlerMu sync.RWMutex
++	recoverHandler   recoverHandlerFunc = defaultRecoverHandler
++)
++
+ // RecoverHandler returns a middleware that recovers if panic happens.
+ func RecoverHandler(next http.Handler) http.Handler {
+ 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+ 		defer func() {
+ 			if result := recover(); result != nil {
+-				internal.Error(r, fmt.Sprintf("%v\n%s", result, debug.Stack()))
+-				w.WriteHeader(http.StatusInternalServerError)
++				handleRecovered(w, r, result)
+ 			}
+ 		}()
+ 
+ 		next.ServeHTTP(w, r)
+ 	})
+ }
++
++// SetRecoverHandler sets the handler that is called when a panic is recovered.
++// The handler must be a function like func(http.ResponseWriter, *http.Request, T),
++// where T receives the recovered value, for example interface{} or error.
++// Passing nil resets the handler to the default one, which logs the panic and
++// writes http.StatusInternalServerError.
++func SetRecoverHandler(handler interface{}) {
++	if handler == nil {
++		setRecoverHandler(defaultRecoverHandler)
++		return
++	}
++
++	v := reflect.ValueOf(handler)
++	if v.Kind() == reflect.Func && v.IsNil() {
++		setRecoverHandler(defaultRecoverHandler)
++		return
++	}
++
++	setRecoverHandler(adaptRecoverHandler(v))
++}
++
++func adaptRecoverHandler(v reflect.Value) recoverHandlerFunc {
++	t := v.Type()
++	if t.Kind() != reflect.Func || t.NumIn() != 3 || t.NumOut() != 0 {
++		panic(fmt.Sprintf("invalid recover handler: %s, expected func(http.ResponseWriter, *http.Request, T)", t))
++	}
++
++	writerType := reflect.TypeOf((*http.ResponseWriter)(nil)).Elem()
++	requestType := reflect.TypeOf((*http.Request)(nil))
++	if !writerType.AssignableTo(t.In(0)) || !requestType.AssignableTo(t.In(1)) {
++		panic(fmt.Sprintf("invalid recover handler: %s, expected func(http.ResponseWriter, *http.Request, T)", t))
++	}
++
++	valueType := t.In(2)
++	return func(w http.ResponseWriter, r *http.Request, result interface{}) {
++		v.Call([]reflect.Value{
++			reflect.ValueOf(w),
++			reflect.ValueOf(r),
++			convertRecoveredValue(result, valueType),
++		})
++	}
++}
++
++func convertRecoveredValue(result interface{}, target reflect.Type) reflect.Value {
++	if result == nil {
++		return reflect.Zero(target)
++	}
++
++	value := reflect.ValueOf(result)
++	if value.Type().AssignableTo(target) {
++		return value
++	}
++	if value.Type().ConvertibleTo(target) {
++		return value.Convert(target)
++	}
++	if target.Kind() == reflect.Interface {
++		if target.NumMethod() == 0 {
++			return value
++		}
++		if value.Type().Implements(target) {
++			return value
++		}
++		if target == reflect.TypeOf((*error)(nil)).Elem() {
++			return reflect.ValueOf(fmt.Errorf("%v", result))
++		}
++	}
++	if target.Kind() == reflect.String {
++		return reflect.ValueOf(fmt.Sprint(result)).Convert(target)
++	}
++
++	return reflect.Zero(target)
++}
++
++func defaultRecoverHandler(w http.ResponseWriter, r *http.Request, result interface{}) {
++	internal.Error(r, fmt.Sprintf("%v\n%s", result, debug.Stack()))
++	w.WriteHeader(http.StatusInternalServerError)
++}
++
++func handleRecovered(w http.ResponseWriter, r *http.Request, result interface{}) {
++	recoverHandlerMu.RLock()
++	handler := recoverHandler
++	recoverHandlerMu.RUnlock()
++
++	handler(w, r, result)
++}
++
++func setRecoverHandler(handler recoverHandlerFunc) {
++	recoverHandlerMu.Lock()
++	recoverHandler = handler
++	recoverHandlerMu.Unlock()
++}

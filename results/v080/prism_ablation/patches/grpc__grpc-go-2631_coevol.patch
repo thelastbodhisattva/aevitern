@@ -1,0 +1,64 @@
+diff --git a/balancer/grpclb/grpclb.go b/balancer/grpclb/grpclb.go
+index 9e65283..133769b 100644
+--- a/balancer/grpclb/grpclb.go
++++ b/balancer/grpclb/grpclb.go
+@@ -244,7 +244,7 @@ type lbBalancer struct {
+ //  - always returns ErrTransientFailure if the balancer is in TransientFailure,
+ //  - does two layer roundrobin pick otherwise.
+ // Caller must hold lb.mu.
+-func (lb *lbBalancer) regeneratePicker() {
++func (lb *lbBalancer) regeneratePicker(resetDropIndex bool) {
+ 	if lb.state == connectivity.TransientFailure {
+ 		lb.picker = &errPicker{err: balancer.ErrTransientFailure}
+ 		return
+@@ -269,10 +269,25 @@ func (lb *lbBalancer) regeneratePicker() {
+ 		lb.picker = &rrPicker{subConns: readySCs}
+ 		return
+ 	}
++	// Keep the drop index from the previous picker unless the server list has
++	// changed. Regenerating the picker because of a SubConn state change must
++	// not reset the drop rotation.
++	var serverListNext int
++	if !resetDropIndex {
++		if old, ok := lb.picker.(*lbPicker); ok {
++			old.mu.Lock()
++			serverListNext = old.serverListNext
++			old.mu.Unlock()
++		}
++	}
++	if serverListNext >= len(lb.fullServerList) {
++		serverListNext = 0
++	}
+ 	lb.picker = &lbPicker{
+-		serverList: lb.fullServerList,
+-		subConns:   readySCs,
+-		stats:      lb.clientStats,
++		serverList:     lb.fullServerList,
++		serverListNext: serverListNext,
++		subConns:       readySCs,
++		stats:          lb.clientStats,
+ 	}
+ }
+ 
+@@ -306,7 +321,7 @@ func (lb *lbBalancer) HandleSubConnStateChange(sc balancer.SubConn, s connectivi
+ 	//  - the aggregated state of balancer became non-TransientFailure from TransientFailure
+ 	if (oldS == connectivity.Ready) != (s == connectivity.Ready) ||
+ 		(lb.state == connectivity.TransientFailure) != (oldAggrState == connectivity.TransientFailure) {
+-		lb.regeneratePicker()
++		lb.regeneratePicker(false)
+ 	}
+ 
+ 	lb.cc.UpdateBalancerState(lb.state, lb.picker)
+diff --git a/balancer/grpclb/grpclb_remote_balancer.go b/balancer/grpclb/grpclb_remote_balancer.go
+index 7b1247e..cee70aa 100644
+--- a/balancer/grpclb/grpclb_remote_balancer.go
++++ b/balancer/grpclb/grpclb_remote_balancer.go
+@@ -88,7 +88,7 @@ func (lb *lbBalancer) processServerList(l *lbpb.ServerList) {
+ 	//
+ 	// Now with cache, even if SubConn was newed/removed, there might be no
+ 	// state changes.
+-	lb.regeneratePicker()
++	lb.regeneratePicker(true)
+ 	lb.cc.UpdateBalancerState(lb.state, lb.picker)
+ }
+ 

@@ -1,0 +1,78 @@
+{
+  "base_url": "https://opencode.ai/inference/go/v1",
+  "model": "subq-savant-1.4-free",
+  "scenario_1": {
+    "checkpoint_id": 1,
+    "coedit_pairs_recorded": 1,
+    "prefill_kv_efficiency_pct": 100.0,
+    "raw_warm_kv_hit_pct": 96.62945241892609,
+    "repo_memory_id": 2,
+    "repro_gate_passed": false,
+    "rewind_continuity_ok": true,
+    "session_id": "s1-bench-18f2165c4775fa20-00008380-000001",
+    "stage_a_passed": false,
+    "stage_b_approved": false,
+    "stage_b_preview": "{\"approved\": false, \"reason\": \"The diff fixes both bugs. validate_discount accepts 0.0 through 100.0. compute_final_price subtracts the discount and rounds to 2 decimals. Stage A reports passed=false.",
+    "stage_b_wall_ms": 13922,
+    "state_transfer_chain_valid": true,
+    "turns": [
+      {
+        "cache_hit_pct": 0.0,
+        "cached_tokens": 0,
+        "completion_tokens": 157,
+        "prompt_tokens": 10533,
+        "text_preview": "\n\n```js\ntools.edit_block(\"src/validator.py\", \"    if pct <= 0 or pct > 200:\", \"    if pct < 0.0 or pct > 100.0:\")\ntools.edit_block(\"src/pricing.py\", \"    # BUG ",
+        "turn": 0,
+        "wall_ms": 2968
+      },
+      {
+        "cache_hit_pct": 97.58274451468948,
+        "cached_tokens": 10496,
+        "completion_tokens": 157,
+        "prompt_tokens": 10756,
+        "text_preview": "\n\n```js\nconst v = tools.read_file(\"src/validator.py\");\nconst p = tools.read_file(\"src/pricing.py\");\nconst r = tools.run_cmd(\"python tests/test_pricing.py\");\nJSO",
+        "turn": 1,
+        "wall_ms": 1908
+      },
+      {
+        "cache_hit_pct": 98.10218978102189,
+        "cached_tokens": 10752,
+        "completion_tokens": 175,
+        "prompt_tokens": 10960,
+        "text_preview": "\n\n```js\nconst v = await tools.read_file(\"src/validator.py\");\nconst r = await tools.run_cmd(\"python tests/test_pricing.py\");\nJSON.stringify({ v, r });\n```",
+        "turn": 2,
+        "wall_ms": 3425
+      },
+      {
+        "cache_hit_pct": 97.80654440848616,
+        "cached_tokens": 10880,
+        "completion_tokens": 173,
+        "prompt_tokens": 11124,
+        "text_preview": "\n\n```js\nconst a = tools.read_file({ path: \"src/validator.py\" });\nconst b = tools.run_cmd({ cmd: \"python tests/test_pricing.py\" });\nJSON.stringify({ a, b });\n```",
+        "turn": 3,
+        "wall_ms": 2542
+      },
+      {
+        "cache_hit_pct": 96.04746531716255,
+        "cached_tokens": 11008,
+        "completion_tokens": 288,
+        "prompt_tokens": 11461,
+        "text_preview": "\n\n```js\nconst e1 = tools.edit_block({ path: \"src/validator.py\", old_str: \"    if pct <= 0 or pct > 200:\", new_str: \"    if pct < 0.0 or pct > 100.0:\" });\nconst ",
+        "turn": 4,
+        "wall_ms": 3630
+      },
+      {
+        "cache_hit_pct": 93.92365405227142,
+        "cached_tokens": 11392,
+        "completion_tokens": 112,
+        "prompt_tokens": 12129,
+        "text_preview": "\n\n```js\nconst r = tools.run_cmd({ cmd: \"python -m pytest tests/test_pricing.py -q\" });\nJSON.stringify(r);\n```",
+        "turn": 5,
+        "wall_ms": 1858
+      }
+    ]
+  },
+  "scenario_2": null,
+  "scenario_3": null,
+  "timestamp": "2026-12-17T16:10:25Z"
+}

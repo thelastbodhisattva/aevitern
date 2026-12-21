@@ -1,0 +1,111 @@
+diff --git a/backoff.go b/backoff.go
+index 2a92181..52bace5 100644
+--- a/backoff.go
++++ b/backoff.go
+@@ -35,4 +35,14 @@ var DefaultBackoffConfig = BackoffConfig{
+ type BackoffConfig struct {
+ 	// MaxDelay is the upper bound of backoff delay.
+ 	MaxDelay time.Duration
++
++	// BaseDelay is the amount of time to wait before retrying after the first
++	// failure.  If zero, the default of 1 second is used.
++	BaseDelay time.Duration
++	// Multiplier is the factor applied to the backoff after each retry.  If
++	// zero, the default of 1.6 is used.
++	Multiplier float64
++	// Jitter provides a range to randomize backoff delays.  If zero, the
++	// default of 0.2 is used.
++	Jitter float64
+ }
+diff --git a/clientconn.go b/clientconn.go
+index 934b1e4..e993fab 100644
+--- a/clientconn.go
++++ b/clientconn.go
+@@ -233,7 +233,10 @@ func DialContext(ctx context.Context, target string, opts ...DialOption) (conn *
+ 	}
+ 	if cc.dopts.bs == nil {
+ 		cc.dopts.bs = backoff.Exponential{
+-			MaxDelay: DefaultBackoffConfig.MaxDelay,
++			BaseDelay:  DefaultBackoffConfig.BaseDelay,
++			Multiplier: DefaultBackoffConfig.Multiplier,
++			Jitter:     DefaultBackoffConfig.Jitter,
++			MaxDelay:   DefaultBackoffConfig.MaxDelay,
+ 		}
+ 	}
+ 	if cc.dopts.resolverBuilder == nil {
+diff --git a/dialoptions.go b/dialoptions.go
+index 8968a65..54e45c6 100644
+--- a/dialoptions.go
++++ b/dialoptions.go
+@@ -257,12 +257,12 @@ func WithBackoffMaxDelay(md time.Duration) DialOption {
+ 
+ // WithBackoffConfig configures the dialer to use the provided backoff
+ // parameters after connection failures.
+-//
+-// Use WithBackoffMaxDelay until more parameters on BackoffConfig are opened up
+-// for use.
+ func WithBackoffConfig(b BackoffConfig) DialOption {
+ 	return withBackoff(backoff.Exponential{
+-		MaxDelay: b.MaxDelay,
++		BaseDelay:  b.BaseDelay,
++		Multiplier: b.Multiplier,
++		Jitter:     b.Jitter,
++		MaxDelay:   b.MaxDelay,
+ 	})
+ }
+ 
+diff --git a/internal/backoff/backoff.go b/internal/backoff/backoff.go
+index 98c537e..4a150f7 100644
+--- a/internal/backoff/backoff.go
++++ b/internal/backoff/backoff.go
+@@ -50,6 +50,15 @@ const (
+ // Exponential implements exponential backoff algorithm as defined in
+ // https://github.com/grpc/grpc/blob/master/doc/connection-backoff.md.
+ type Exponential struct {
++	// BaseDelay is the amount of time to wait before retrying after the first
++	// failure.  If zero, the default of 1 second is used.
++	BaseDelay time.Duration
++	// Multiplier is the factor applied to the backoff after each retry.  If
++	// zero, the default of 1.6 is used.
++	Multiplier float64
++	// Jitter provides a range to randomize backoff delays.  If zero, the
++	// default of 0.2 is used.
++	Jitter float64
+ 	// MaxDelay is the upper bound of backoff delay.
+ 	MaxDelay time.Duration
+ }
+@@ -57,12 +66,22 @@ type Exponential struct {
+ // Backoff returns the amount of time to wait before the next retry given the
+ // number of retries.
+ func (bc Exponential) Backoff(retries int) time.Duration {
++	base, multiplier, jitterFactor := bc.BaseDelay, bc.Multiplier, bc.Jitter
++	if base == 0 {
++		base = baseDelay
++	}
++	if multiplier == 0 {
++		multiplier = factor
++	}
++	if jitterFactor == 0 {
++		jitterFactor = jitter
++	}
+ 	if retries == 0 {
+-		return baseDelay
++		return base
+ 	}
+-	backoff, max := float64(baseDelay), float64(bc.MaxDelay)
++	backoff, max := float64(base), float64(bc.MaxDelay)
+ 	for backoff < max && retries > 0 {
+-		backoff *= factor
++		backoff *= multiplier
+ 		retries--
+ 	}
+ 	if backoff > max {
+@@ -70,7 +89,7 @@ func (bc Exponential) Backoff(retries int) time.Duration {
+ 	}
+ 	// Randomize backoff delays so that if a cluster of requests start at
+ 	// the same time, they won't operate in lockstep.
+-	backoff *= 1 + jitter*(grpcrand.Float64()*2-1)
++	backoff *= 1 + jitterFactor*(grpcrand.Float64()*2-1)
+ 	if backoff < 0 {
+ 		return 0
+ 	}

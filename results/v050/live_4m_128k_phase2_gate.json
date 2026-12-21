@@ -1,0 +1,54 @@
+{
+  "base_url": "https://opencode.ai/inference/go/v1",
+  "benchmark": "live_4m_128k_heavy_bench",
+  "context_window": 4000000,
+  "finished_at_unix_s": 1797524523,
+  "gzip_check": {
+    "ok": true,
+    "output_tokens": 18,
+    "prompt_tokens": 547,
+    "text_preview": "OK.",
+    "wall_ms": 1145
+  },
+  "max_output_tokens": 128000,
+  "model": "subq-savant-1.4-free",
+  "phase_0": null,
+  "phase_1": null,
+  "phase_2": {
+    "prefill_kv_efficiency_pct": 100.0,
+    "raw_warm_kv_hit_pct": 93.45,
+    "repro_gate_passed": true,
+    "session_id": "heavy-4m-p2-18f2170575fe7fe4-00008008-000001",
+    "spills": 0,
+    "stage_a_passed": true,
+    "stage_b_approved": true,
+    "stage_b_wall_ms": 3221,
+    "test_cmd": "python -m tests.test_pricing",
+    "turns": [
+      {
+        "cached_tokens": 9216,
+        "finish_reason": "stop",
+        "output_tokens": 298,
+        "prompt_tokens": 10534,
+        "raw_hit_pct": 87.49,
+        "text_preview": "\n\n```js\nconst v = await tools.edit_block(\"src/validator.py\", \"    # BUG 1: rejects 0.0 and allows > 100.0\\n    if pct <= 0 or pct > 200:\", \"    # Valid range: 0",
+        "ttft_ms": 1767.39,
+        "turn": 0,
+        "wall_ms": 3959
+      },
+      {
+        "cached_tokens": 10496,
+        "finish_reason": "stop",
+        "output_tokens": 19,
+        "prompt_tokens": 11232,
+        "raw_hit_pct": 93.45,
+        "text_preview": "DONE",
+        "ttft_ms": 733.24,
+        "turn": 1,
+        "wall_ms": 884
+      }
+    ]
+  },
+  "phase_3": null,
+  "started_at_unix_s": 1797524512
+}

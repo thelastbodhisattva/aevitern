@@ -22,28 +22,6 @@
     "raw_tail": "OK"
   },
   {
-    "spec": "OptChatSawtoothCache",
-    "profile": "baseline",
-    "bounds": "MaxTurns = 4; SoftWater = 2; HighWater = 4; LowWater = 2; LedgerCap = 2",
-    "generated_states": 549,
-    "distinct_states": 240,
-    "search_depth": 18,
-    "violations": 0,
-    "passed": true,
-    "raw_tail": "OK"
-  },
-  {
-    "spec": "OptChatSawtoothCache",
-    "profile": "expanded",
-    "bounds": "MaxTurns = 7; SoftWater = 3; HighWater = 6; LowWater = 3; LedgerCap = 3",
-    "generated_states": 6805,
-    "distinct_states": 2700,
-    "search_depth": 31,
-    "violations": 0,
-    "passed": true,
-    "raw_tail": "OK"
-  },
-  {
     "spec": "SnapshotDreamSwap",
     "profile": "baseline",
     "bounds": "MaxEpoch = 3; MaxEntries = 3",
@@ -69,9 +47,9 @@
     "spec": "StickyPoolGcd",
     "profile": "baseline",
     "bounds": "SlotCount = 2; MaxEpoch = 2; MaxSamples = 5",
-    "generated_states": 2817,
-    "distinct_states": 924,
-    "search_depth": 12,
+    "generated_states": 3073,
+    "distinct_states": 828,
+    "search_depth": 14,
     "violations": 0,
     "passed": true,
     "raw_tail": "OK"
@@ -80,9 +58,9 @@
     "spec": "StickyPoolGcd",
     "profile": "expanded",
     "bounds": "SlotCount = 4; MaxEpoch = 3; MaxSamples = 8",
-    "generated_states": 28099,
-    "distinct_states": 7857,
-    "search_depth": 19,
+    "generated_states": 27955,
+    "distinct_states": 6723,
+    "search_depth": 21,
     "violations": 0,
     "passed": true,
     "raw_tail": "OK"
@@ -115,7 +93,7 @@
     "bounds": "MaxDepth = 1; MaxAttempts = 2",
     "generated_states": 136,
     "distinct_states": 65,
-    "search_depth": 9,
+    "search_depth": 10,
     "violations": 0,
     "passed": true,
     "raw_tail": "OK"
@@ -126,7 +104,7 @@
     "bounds": "MaxDepth = 1; MaxAttempts = 5",
     "generated_states": 331,
     "distinct_states": 155,
-    "search_depth": 15,
+    "search_depth": 17,
     "violations": 0,
     "passed": true,
     "raw_tail": "OK"
@@ -181,18 +159,7 @@
     "bounds": "MaxBlocks = 4; MaxBreakpoints = 4; MaxEpoch = 3",
     "generated_states": 1020,
     "distinct_states": 372,
-    "search_depth": 15,
-    "violations": 0,
-    "passed": true,
-    "raw_tail": "OK"
-  },
-  {
-    "spec": "CompressedCasRoundTrip",
-    "profile": "v030",
-    "bounds": "Blobs = {b1, b2}; MaxDecompressedSize = 3",
-    "generated_states": 1847,
-    "distinct_states": 172,
-    "search_depth": 7,
+    "search_depth": 14,
     "violations": 0,
     "passed": true,
     "raw_tail": "OK"
@@ -204,6 +171,50 @@
     "generated_states": 903,
     "distinct_states": 344,
     "search_depth": 10,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "AtomicTxPatchLifecycle",
+    "profile": "wave3",
+    "bounds": "Files = {\"a\", \"b\"}; MaxCommits = 3",
+    "generated_states": 937,
+    "distinct_states": 269,
+    "search_depth": 6,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "SessionEngineLockstep",
+    "profile": "wave3",
+    "bounds": "MaxEpoch = 3; Calls = {\"c1\", \"c2\"}",
+    "generated_states": 105,
+    "distinct_states": 48,
+    "search_depth": 7,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "PrefixSafeFoldingAndThinking",
+    "profile": "wave3",
+    "bounds": "MaxTurns = 4; MaxEpoch = 3",
+    "generated_states": 38,
+    "distinct_states": 15,
+    "search_depth": 7,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "OptChatShadowSawtooth",
+    "profile": "optchat_v2",
+    "bounds": "SoftWater = 3; HighWater = 5; KeepRecent = 2; MaxTurns = 6; MaxEpoch = 3",
+    "generated_states": 78,
+    "distinct_states": 38,
+    "search_depth": 12,
     "violations": 0,
     "passed": true,
     "raw_tail": "OK"

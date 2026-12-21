@@ -1,0 +1,49 @@
+diff --git a/pkg/cmd/pr/shared/finder.go b/pkg/cmd/pr/shared/finder.go
+index cef4726..e8b1c01 100644
+--- a/pkg/cmd/pr/shared/finder.go
++++ b/pkg/cmd/pr/shared/finder.go
+@@ -149,7 +149,7 @@ func (f *finder) Find(opts FindOptions) (*api.PullRequest, ghrepo.Interface, err
+ 		} else {
+ 			f.branchName = opts.Selector
+ 		}
+-	} else {
++	} else if f.prNumber == 0 {
+ 		currentBranchName, err := f.branchFn()
+ 		if err != nil {
+ 			return nil, nil, err
+@@ -157,17 +157,25 @@ func (f *finder) Find(opts FindOptions) (*api.PullRequest, ghrepo.Interface, err
+ 		f.branchName = currentBranchName
+ 	}
+ 
+-	// Get the branch config for the current branchName
+-	branchConfig, err := f.branchConfig(f.branchName)
+-	if err != nil {
+-		return nil, nil, err
+-	}
++	// Get the branch config for the current branchName. This is only needed
++	// when resolving a PR from a branch, as the branch may be configured to
++	// merge to a special PR ref. When the PR number is already known, e.g. from
++	// a URL, we must not touch the Git repository since gh may be run outside
++	// of one.
++	var branchConfig git.BranchConfig
++	if f.branchName != "" {
++		var err error
++		branchConfig, err = f.branchConfig(f.branchName)
++		if err != nil {
++			return nil, nil, err
++		}
+ 
+-	// Determine if the branch is configured to merge to a special PR ref
+-	prHeadRE := regexp.MustCompile(`^refs/pull/(\d+)/head$`)
+-	if m := prHeadRE.FindStringSubmatch(branchConfig.MergeRef); m != nil {
+-		prNumber, _ := strconv.Atoi(m[1])
+-		f.prNumber = prNumber
++		// Determine if the branch is configured to merge to a special PR ref
++		prHeadRE := regexp.MustCompile(`^refs/pull/(\d+)/head$`)
++		if m := prHeadRE.FindStringSubmatch(branchConfig.MergeRef); m != nil {
++			prNumber, _ := strconv.Atoi(m[1])
++			f.prNumber = prNumber
++		}
+ 	}
+ 
+ 	// Set up HTTP client

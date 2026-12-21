@@ -1,0 +1,71 @@
+{
+  "seeded_kv": {
+    "discrete_ceiling_pct": 100.0,
+    "gcd_page_size": 128,
+    "gcd_state": {
+      "Locked": {
+        "epoch_id": 1,
+        "page_size": 128
+      }
+    },
+    "kv_efficiency_pct": 99.11082748351414,
+    "model": "subq-savant-1.4-free",
+    "probe": "seeded-kv",
+    "prompt_cache_key": "aevitern-a99e48fdf1ba9be697f10a77",
+    "raw_warm_kv_hit_pct": 99.11082748351414,
+    "turns": [
+      {
+        "cached_tokens": 0,
+        "output_tokens": 32,
+        "prompt_tokens": 7803
+      },
+      {
+        "cached_tokens": 7680,
+        "output_tokens": 32,
+        "prompt_tokens": 7819
+      },
+      {
+        "cached_tokens": 7808,
+        "output_tokens": 32,
+        "prompt_tokens": 7835
+      },
+      {
+        "cached_tokens": 7808,
+        "output_tokens": 32,
+        "prompt_tokens": 7851
+      }
+    ]
+  },
+  "swarm_fanout": {
+    "cold_prefill_calls": 1,
+    "probe": "swarm-fanout",
+    "swarm_warm_kv_hit_pct": 98.42368319876971,
+    "warmup_state": {
+      "Warm": {
+        "prefix_sha256": "b112a9ea32ee61a23b52fd6fe0004c498b15690ed7758b124d633697044c78a0"
+      }
+    },
+    "warmup_usage": {
+      "cached_tokens": 0,
+      "output_tokens": 16,
+      "prompt_tokens": 7796
+    },
+    "worker_usages": [
+      {
+        "cached_tokens": 7680,
+        "output_tokens": 32,
+        "prompt_tokens": 7803
+      },
+      {
+        "cached_tokens": 7680,
+        "output_tokens": 32,
+        "prompt_tokens": 7803
+      },
+      {
+        "cached_tokens": 7680,
+        "output_tokens": 32,
+        "prompt_tokens": 7803
+      }
+    ]
+  }
+}

@@ -1,0 +1,112 @@
+diff --git a/pkg/cmd/gist/delete/delete.go b/pkg/cmd/gist/delete/delete.go
+index 0634422..d5a3ec9 100644
+--- a/pkg/cmd/gist/delete/delete.go
++++ b/pkg/cmd/gist/delete/delete.go
+@@ -8,6 +8,7 @@ import (
+ 
+ 	"github.com/cli/cli/v2/api"
+ 	"github.com/cli/cli/v2/internal/gh"
++	"github.com/cli/cli/v2/internal/prompter"
+ 	"github.com/cli/cli/v2/pkg/cmd/gist/shared"
+ 	"github.com/cli/cli/v2/pkg/cmdutil"
+ 	"github.com/cli/cli/v2/pkg/iostreams"
+@@ -18,8 +19,10 @@ type DeleteOptions struct {
+ 	IO         *iostreams.IOStreams
+ 	Config     func() (gh.Config, error)
+ 	HttpClient func() (*http.Client, error)
++	Prompter   prompter.Prompter
+ 
+ 	Selector string
++	Confirm  bool
+ }
+ 
+ func NewCmdDelete(f *cmdutil.Factory, runF func(*DeleteOptions) error) *cobra.Command {
+@@ -27,33 +30,38 @@ func NewCmdDelete(f *cmdutil.Factory, runF func(*DeleteOptions) error) *cobra.Co
+ 		IO:         f.IOStreams,
+ 		Config:     f.Config,
+ 		HttpClient: f.HttpClient,
++		Prompter:   f.Prompter,
+ 	}
+ 
+ 	cmd := &cobra.Command{
+-		Use:   "delete {<id> | <url>}",
++		Use:   "delete [<id> | <url>]",
+ 		Short: "Delete a gist",
+-		Args:  cmdutil.ExactArgs(1, "cannot delete: gist argument required"),
++		Args: func(c *cobra.Command, args []string) error {
++			if len(args) > 1 {
++				return cmdutil.FlagErrorf("too many arguments")
++			}
++			if len(args) == 0 && !opts.IO.CanPrompt() {
++				return cmdutil.FlagErrorf("cannot delete: gist argument required")
++			}
++			return nil
++		},
+ 		RunE: func(c *cobra.Command, args []string) error {
+-			opts.Selector = args[0]
++			if len(args) > 0 {
++				opts.Selector = args[0]
++			}
+ 			if runF != nil {
+ 				return runF(&opts)
+ 			}
+ 			return deleteRun(&opts)
+ 		},
+ 	}
++
++	cmd.Flags().BoolVarP(&opts.Confirm, "yes", "y", false, "Confirm deletion without prompting")
++
+ 	return cmd
+ }
+ 
+ func deleteRun(opts *DeleteOptions) error {
+-	gistID := opts.Selector
+-
+-	if strings.Contains(gistID, "/") {
+-		id, err := shared.GistIDFromURL(gistID)
+-		if err != nil {
+-			return err
+-		}
+-		gistID = id
+-	}
+ 	client, err := opts.HttpClient()
+ 	if err != nil {
+ 		return err
+@@ -66,6 +74,37 @@ func deleteRun(opts *DeleteOptions) error {
+ 
+ 	host, _ := cfg.Authentication().DefaultHost()
+ 
++	gistID := opts.Selector
++	if gistID == "" {
++		cs := opts.IO.ColorScheme()
++		gistID, err = shared.PromptGists(opts.Prompter, client, host, cs)
++		if err != nil {
++			return err
++		}
++		if gistID == "" {
++			fmt.Fprintln(opts.IO.Out, "No gists found.")
++			return nil
++		}
++	}
++
++	if strings.Contains(gistID, "/") {
++		id, err := shared.GistIDFromURL(gistID)
++		if err != nil {
++			return err
++		}
++		gistID = id
++	}
++
++	if !opts.Confirm && opts.IO.CanPrompt() {
++		confirmed, err := opts.Prompter.Confirm(fmt.Sprintf("Are you sure you want to delete gist %s?", gistID), true)
++		if err != nil {
++			return err
++		}
++		if !confirmed {
++			return nil
++		}
++	}
++
+ 	apiClient := api.NewClientFromHTTP(client)
+ 	if err := deleteGist(apiClient, host, gistID); err != nil {
+ 		if errors.Is(err, shared.NotFoundErr) {

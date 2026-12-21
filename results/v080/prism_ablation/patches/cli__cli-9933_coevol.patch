@@ -1,0 +1,37 @@
+diff --git a/pkg/cmd/extension/manager.go b/pkg/cmd/extension/manager.go
+index dd8d988..b4290e0 100644
+--- a/pkg/cmd/extension/manager.go
++++ b/pkg/cmd/extension/manager.go
+@@ -197,6 +197,32 @@ func (m *Manager) InstallLocal(dir string) error {
+ 	if err := os.MkdirAll(filepath.Dir(targetLink), 0755); err != nil {
+ 		return err
+ 	}
++
++	// If the extension is a Go extension, build it so that the executable
++	// exists by the time the extension is dispatched. Local extensions are
++	// linked into the extensions directory, so without a built executable
++	// `gh <extension>` fails with a confusing "no such file or directory"
++	// error even though the extension is listed as installed.
++	if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
++		_, ext := m.platform()
++		goExe, err := m.lookPath("go")
++		if err != nil {
++			return fmt.Errorf("go is required to install Go extensions: %w", err)
++		}
++		buildCmd := m.newCommand(goExe, "build", "-o", name+ext, ".")
++		buildCmd.Dir = dir
++		if err := buildCmd.Run(); err != nil {
++			return fmt.Errorf("failed to build extension: %w", err)
++		}
++	}
++
++	// Replace any previous installation so that reinstalling does not fail.
++	if _, err := os.Lstat(targetLink); err == nil {
++		if err := os.RemoveAll(targetLink); err != nil {
++			return err
++		}
++	}
++
+ 	return makeSymlink(dir, targetLink)
+ }
+ 

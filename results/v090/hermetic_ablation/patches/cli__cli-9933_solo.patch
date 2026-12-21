@@ -1,0 +1,24 @@
+diff --git a/pkg/cmd/extension/manager.go b/pkg/cmd/extension/manager.go
+index dd8d988..578c8d0 100644
+--- a/pkg/cmd/extension/manager.go
++++ b/pkg/cmd/extension/manager.go
+@@ -197,7 +197,18 @@ func (m *Manager) InstallLocal(dir string) error {
+ 	if err := os.MkdirAll(filepath.Dir(targetLink), 0755); err != nil {
+ 		return err
+ 	}
+-	return makeSymlink(dir, targetLink)
++	if err := makeSymlink(dir, targetLink); err != nil {
++		return err
++	}
++
++	// The executable of a local extension lives in its development directory, so
++	// make sure it is actually there; otherwise the installation would silently
++	// succeed but the extension would not be runnable.
++	if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
++		return fmt.Errorf("extension is not executable: %w", err)
++	}
++
++	return nil
+ }
+ 
+ type binManifest struct {

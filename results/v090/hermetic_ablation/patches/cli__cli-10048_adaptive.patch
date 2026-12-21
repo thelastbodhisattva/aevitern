@@ -1,0 +1,30 @@
+diff --git a/pkg/cmd/gist/edit/edit.go b/pkg/cmd/gist/edit/edit.go
+index 15c3f95..d9d11bd 100644
+--- a/pkg/cmd/gist/edit/edit.go
++++ b/pkg/cmd/gist/edit/edit.go
+@@ -106,6 +106,10 @@ func editRun(opts *EditOptions) error {
+ 
+ 	gistID := opts.Selector
+ 	if gistID == "" {
++		if !opts.IO.IsStdoutTTY() {
++			return cmdutil.FlagErrorf("gist ID required when not running interactively")
++		}
++
+ 		cs := opts.IO.ColorScheme()
+ 		if gistID == "" {
+ 			gist, err := shared.PromptGists(opts.Prompter, client, host, cs)
+diff --git a/pkg/cmd/gist/view/view.go b/pkg/cmd/gist/view/view.go
+index 386635c..fb8ac70 100644
+--- a/pkg/cmd/gist/view/view.go
++++ b/pkg/cmd/gist/view/view.go
+@@ -56,6 +56,10 @@ func NewCmdView(f *cmdutil.Factory, runF func(*ViewOptions) error) *cobra.Comman
+ 
+ 			if !opts.IO.IsStdoutTTY() {
+ 				opts.Raw = true
++
++				if opts.Selector == "" {
++					return cmdutil.FlagErrorf("gist ID required when not running interactively")
++				}
+ 			}
+ 
+ 			if runF != nil {

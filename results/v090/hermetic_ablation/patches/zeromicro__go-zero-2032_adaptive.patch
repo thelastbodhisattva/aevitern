@@ -1,0 +1,75 @@
+diff --git a/rest/handler/timeouthandler.go b/rest/handler/timeouthandler.go
+index ca4b4a4..4096191 100644
+--- a/rest/handler/timeouthandler.go
++++ b/rest/handler/timeouthandler.go
+@@ -20,7 +20,10 @@ import (
+ const (
+ 	statusClientClosedRequest = 499
+ 	reason                    = "Request Timeout"
++	headerAccept              = "Accept"
++	headerContentType         = "Content-Type"
+ 	headerUpgrade             = "Upgrade"
++	valueEventStream          = "text/event-stream"
+ 	valueWebsocket            = "websocket"
+ )
+ 
+@@ -53,8 +56,19 @@ func (h *timeoutHandler) errorBody() string {
+ 	return reason
+ }
+ 
+-func (h *timeoutHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
++// isStreamingRequest returns true if the request is a streaming request,
++// like websocket or server-sent events, which should not be bound by timeout.
++func isStreamingRequest(r *http.Request) bool {
+ 	if r.Header.Get(headerUpgrade) == valueWebsocket {
++		return true
++	}
++
++	return strings.Contains(r.Header.Get(headerAccept), valueEventStream) ||
++		strings.Contains(r.Header.Get(headerContentType), valueEventStream)
++}
++
++func (h *timeoutHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
++	if isStreamingRequest(r) {
+ 		h.handler.ServeHTTP(w, r)
+ 		return
+ 	}
+@@ -123,7 +137,37 @@ type timeoutWriter struct {
+ 	code        int
+ }
+ 
+-var _ http.Pusher = (*timeoutWriter)(nil)
++var (
++	_ http.Flusher = (*timeoutWriter)(nil)
++	_ http.Pusher  = (*timeoutWriter)(nil)
++)
++
++// Flush implements the Flusher interface, so that long running responses,
++// like server-sent events, can be sent to the client immediately.
++func (tw *timeoutWriter) Flush() {
++	tw.mu.Lock()
++	defer tw.mu.Unlock()
++
++	if tw.timedOut {
++		return
++	}
++
++	tw.flushLocked()
++}
++
++func (tw *timeoutWriter) flushLocked() {
++	if !tw.wroteHeader {
++		tw.writeHeaderLocked(http.StatusOK)
++	}
++
++	tw.w.WriteHeader(tw.code)
++	tw.w.Write(tw.wbuf.Bytes())
++	tw.wbuf.Reset()
++
++	if flusher, ok := tw.w.(http.Flusher); ok {
++		flusher.Flush()
++	}
++}
+ 
+ // Header returns the underline temporary http.Header.
+ func (tw *timeoutWriter) Header() http.Header { return tw.h }

@@ -1,0 +1,33 @@
+diff --git a/pkg/cmd/pr/shared/finder.go b/pkg/cmd/pr/shared/finder.go
+index cef4726..b9c24ed 100644
+--- a/pkg/cmd/pr/shared/finder.go
++++ b/pkg/cmd/pr/shared/finder.go
+@@ -149,7 +149,10 @@ func (f *finder) Find(opts FindOptions) (*api.PullRequest, ghrepo.Interface, err
+ 		} else {
+ 			f.branchName = opts.Selector
+ 		}
+-	} else {
++	} else if f.prNumber == 0 {
++		// Only resolve the current branch if we don't already know which
++		// pull request we are looking for. This allows commands invoked with
++		// an explicit PR number or URL to work outside of a git repository.
+ 		currentBranchName, err := f.branchFn()
+ 		if err != nil {
+ 			return nil, nil, err
+@@ -158,9 +161,13 @@ func (f *finder) Find(opts FindOptions) (*api.PullRequest, ghrepo.Interface, err
+ 	}
+ 
+ 	// Get the branch config for the current branchName
+-	branchConfig, err := f.branchConfig(f.branchName)
+-	if err != nil {
+-		return nil, nil, err
++	var branchConfig git.BranchConfig
++	if f.branchName != "" {
++		var err error
++		branchConfig, err = f.branchConfig(f.branchName)
++		if err != nil {
++			return nil, nil, err
++		}
+ 	}
+ 
+ 	// Determine if the branch is configured to merge to a special PR ref

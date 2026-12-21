@@ -71,21 +71,6 @@ SPECS = [
         ],
     ),
     (
-        "OptChatSawtoothCache",
-        [
-            (
-                "baseline",
-                "OptChatSawtoothCache.cfg",
-                "SPECIFICATION Spec\nCONSTANTS\n  MaxTurns = 4\n  SoftWater = 2\n  HighWater = 4\n  LowWater = 2\n  LedgerCap = 2\nINVARIANTS\n  TypeOK\n  WorkingLedgerNeverLost\n  ZeroBlockingStalls\n  SawtoothBounded\n  EpochMonotonic\n",
-            ),
-            (
-                "expanded",
-                "OptChatSawtoothCache_expanded.cfg",
-                "SPECIFICATION Spec\nCONSTANTS\n  MaxTurns = 7\n  SoftWater = 3\n  HighWater = 6\n  LowWater = 3\n  LedgerCap = 3\nINVARIANTS\n  TypeOK\n  WorkingLedgerNeverLost\n  ZeroBlockingStalls\n  SawtoothBounded\n  EpochMonotonic\n",
-            ),
-        ],
-    ),
-    (
         "SnapshotDreamSwap",
         [
             (
@@ -196,22 +181,52 @@ SPECS = [
         ],
     ),
     (
-        "CompressedCasRoundTrip",
-        [
-            (
-                "v030",
-                "CompressedCasRoundTrip.cfg",
-                "SPECIFICATION Spec\nCONSTANTS\n  Blobs = {b1, b2}\n  MaxDecompressedSize = 3\nINVARIANTS\n  TypeOK\n  ValidBlobWithinCap\n  NoSilentCorruption\n  BombNeverAccepted\n",
-            ),
-        ],
-    ),
-    (
         "TuiEpochLockstep",
         [
             (
                 "v030",
                 "TuiEpochLockstep.cfg",
                 "SPECIFICATION Spec\nCONSTANTS\n  MaxEpoch = 3\n  MaxLines = 5\n  ViewportHeight = 2\n  MaxVer = 8\nINVARIANTS\n  TypeOK\n  AllEpochsInLockstep\n  ScrollWithinBounds\n  DirtyFlagNeverDropsMutation\n",
+            ),
+        ],
+    ),
+    (
+        "AtomicTxPatchLifecycle",
+        [
+            (
+                "wave3",
+                "AtomicTxPatchLifecycle.cfg",
+                'SPECIFICATION Spec\nCONSTANTS\n  Files = {"a", "b"}\n  MaxCommits = 3\nINVARIANTS\n  TypeOK\n  DiskCasParity\n',
+            ),
+        ],
+    ),
+    (
+        "SessionEngineLockstep",
+        [
+            (
+                "wave3",
+                "SessionEngineLockstep.cfg",
+                'SPECIFICATION Spec\nCONSTANTS\n  MaxEpoch = 3\n  Calls = {"c1", "c2"}\nINVARIANTS\n  TypeOK\n  EpochLockstepInv\n  SingleExecUnsafeInv\n',
+            ),
+        ],
+    ),
+    (
+        "PrefixSafeFoldingAndThinking",
+        [
+            (
+                "wave3",
+                "PrefixSafeFoldingAndThinking.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  MaxTurns = 4\n  MaxEpoch = 3\nINVARIANTS\n  TypeOK\n  PrefixInvarianceInv\n  AllReasoningPreservedInv\n",
+            ),
+        ],
+    ),
+    (
+        "OptChatShadowSawtooth",
+        [
+            (
+                "optchat_v2",
+                "OptChatShadowSawtooth.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  SoftWater = 3\n  HighWater = 5\n  KeepRecent = 2\n  MaxTurns = 6\n  MaxEpoch = 3\nINVARIANTS\n  TypeOK\n  PrefixFrozenDuringShadowInv\n  MonotonicEpochSwapInv\n  LosslessArchiveRecallInv\n",
             ),
         ],
     ),

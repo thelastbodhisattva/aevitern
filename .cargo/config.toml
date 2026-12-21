@@ -1,0 +1,25 @@
+[target.'cfg(all(target_os = "windows", target_env = "msvc"))']
+rustflags = [
+    "-C", "link-arg=/OPT:REF",
+    "-C", "link-arg=/OPT:ICF",
+    "-C", "link-arg=/DEBUG:NONE",
+    "-C", "link-arg=/DELAYLOAD:USER32.dll",
+    "-C", "link-arg=/DELAYLOAD:ADVAPI32.dll",
+    "-C", "link-arg=/DELAYLOAD:bcrypt.dll",
+    "-C", "link-arg=delayimp.lib",
+]
+
+[target.'cfg(target_os = "linux")']
+rustflags = [
+    "-C", "force-unwind-tables=no",
+    "-C", "link-arg=-Wl,--gc-sections",
+    "-C", "link-arg=-Wl,--as-needed",
+    "-C", "link-arg=-Wl,--no-eh-frame-hdr",
+]
+
+[env]
+CFLAGS_x86_64_unknown_linux_gnu = "-Os -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables"
+CFLAGS_aarch64_unknown_linux_gnu = "-Os -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables"
+CFLAGS_x86_64_unknown_linux_musl = "-Os -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables"
+CFLAGS_x86_64_pc_windows_msvc = "/O1 /Ob1 /Gw /Gy /GS-"
+LIBSQLITE3_FLAGS = "-DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_UTF16 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_PROGRESS_CALLBACK -DSQLITE_OMIT_SHARED_CACHE -DSQLITE_OMIT_TRACE -DSQLITE_OMIT_EXPLAIN -DSQLITE_OMIT_COMPLETE -DSQLITE_OMIT_GET_TABLE -DSQLITE_OMIT_JSON -DSQLITE_OMIT_AUTHORIZATION -DSQLITE_OMIT_DATETIME_FUNCS -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_MAX_MMAP_SIZE=0 -DSQLITE_DQS=0 -DSQLITE_LIKE_DOESNT_MATCH_BLOBS -DSQLITE_MAX_EXPR_DEPTH=0 -DSQLITE_USE_ALLOCA"

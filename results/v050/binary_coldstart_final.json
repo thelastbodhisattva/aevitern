@@ -1,0 +1,82 @@
+{
+  "iteration": 1,
+  "status": "PASS",
+  "baseline_file": "results/v050/binary_coldstart_baseline.json",
+  "changes": [
+    "Pruned clap (4 crates + anstyle) and toml (toml, toml_edit, toml_datetime, toml_write, winnow, serde_spanned) from workspace manifests and Cargo.lock",
+    "Switched tokio from rt-multi-thread to rt (current_thread) and rquickjs to default-features = false",
+    "Added .cargo/config.toml with MSVC /OPT:REF /OPT:ICF /DEBUG:NONE /DELAYLOAD:(USER32,ADVAPI32,bcrypt).dll delayimp.lib (omitted /DELAYLOAD:ws2_32.dll which caused 0xc0000005 on Winsock init and force-unwind-tables=no which MSVC x64 forbids), Linux -C force-unwind-tables=no -Wl,--gc-sections -Wl,--as-needed, and LIBSQLITE3_FLAGS SQLITE_OMIT_* flags",
+    "Fixed Linux current_thread reactor deadlock in codemode.rs::block_on via dedicated current_thread runtime on scoped thread; updated 4 example/test multi_thread attributes"
+  ],
+  "windows_msvc": {
+    "binary_path": "target/release/evitern.exe",
+    "baseline_file_bytes": 4811264,
+    "file_bytes": 4283904,
+    "delta_bytes": -527360,
+    "delta_pct": -10.96,
+    "cold_start_ms": {
+      "--help": { "min_ms": 10.362, "median_ms": 11.523, "p95_ms": 21.047, "max_ms": 22.286, "runs": 30 },
+      "--version": { "min_ms": 9.785, "median_ms": 11.166, "p95_ms": 19.053, "max_ms": 23.593, "runs": 30 },
+      "roles --guide": { "min_ms": 9.625, "median_ms": 10.949, "p95_ms": 24.811, "max_ms": 27.47, "runs": 30 }
+    },
+    "hotpath_bench": [
+      { "name": "scrubber_clean_64k", "median_ns": 163700, "p95_ns": 224200, "allocs_per_op": 1.0, "bytes_per_op": 67200.0 },
+      { "name": "scrubber_clean_64k_cow", "median_ns": 98600, "p95_ns": 104300, "allocs_per_op": 0.0, "bytes_per_op": 0.0 },
+      { "name": "scrubber_dirty_64k", "median_ns": 126400, "p95_ns": 163400, "allocs_per_op": 1.0, "bytes_per_op": 67249.0 },
+      { "name": "mcp_bm25_search_256", "median_ns": 5100, "p95_ns": 5300, "allocs_per_op": 34.0, "bytes_per_op": 2217.0 },
+      { "name": "mcp_bm25_search_refs_256", "median_ns": 3000, "p95_ns": 3200, "allocs_per_op": 1.0, "bytes_per_op": 128.0 },
+      { "name": "mcp_bm25_search_refs_into_256", "median_ns": 2800, "p95_ns": 3000, "allocs_per_op": 0.0, "bytes_per_op": 0.0 },
+      { "name": "prefix_sha256_16k", "median_ns": 16400, "p95_ns": 17000, "allocs_per_op": 1.0, "bytes_per_op": 64.0 },
+      { "name": "prefix_sha256_16k_incremental", "median_ns": 400, "p95_ns": 500, "allocs_per_op": 1.0, "bytes_per_op": 64.0 },
+      { "name": "prefix_sha256_16k_incremental_buf", "median_ns": 100, "p95_ns": 200, "allocs_per_op": 0.0, "bytes_per_op": 0.0 },
+      { "name": "optchat_push_200_msgs", "median_ns": 41100, "p95_ns": 44500, "allocs_per_op": 6.0, "bytes_per_op": 69632.0 },
+      { "name": "ledger_effect_inmem", "median_ns": 22800, "p95_ns": 37700, "allocs_per_op": 16.0, "bytes_per_op": 922.473 },
+      { "name": "ledger_effect_disk_full_fsync", "median_ns": 2228900, "p95_ns": 2917100, "allocs_per_op": 16.0, "bytes_per_op": 924.067 },
+      { "name": "cas_commit_32x4k_inmem", "median_ns": 123100, "p95_ns": 172300, "allocs_per_op": 53.0, "bytes_per_op": 13266.0 },
+      { "name": "cas_storage_32x4k_ratio", "median_ns": 997800, "p95_ns": 1914200, "allocs_per_op": 136.0, "bytes_per_op": 91695.0 },
+      { "name": "sse_frame_1000_events_baseline_drain", "median_ns": 65600, "p95_ns": 68500, "allocs_per_op": 2.0, "bytes_per_op": 62.0 },
+      { "name": "ledger_append_transcript_inmem", "median_ns": 9300, "p95_ns": 11300, "allocs_per_op": 7.0, "bytes_per_op": 418.0 },
+      { "name": "tui_frame_layout_120x40", "median_ns": 205300, "p95_ns": 309000, "allocs_per_op": 5.0, "bytes_per_op": 436.0 },
+      { "name": "tui_hud_dirty_skip_120x40", "median_ns": 0, "p95_ns": 100, "allocs_per_op": 0.0, "bytes_per_op": 0.0 },
+      { "name": "cas_storage_real_rust_bytes", "median_ns": 32286000, "bytes_per_op": 180224.0, "storage_reduction_pct": 14.72 },
+      { "name": "bandwidth_deferred_vs_inline_bytes", "median_ns": 911400, "bytes_per_op": 234.0, "bandwidth_reduction_pct": 99.62 }
+    ]
+  },
+  "linux_wsl2": {
+    "binary_path": "/home/samael/.cache/evitern-wsl-target/release/evitern",
+    "baseline_file_bytes": 5314560,
+    "file_bytes": 4698112,
+    "delta_bytes": -616448,
+    "delta_pct": -11.6,
+    "cold_start_ms": {
+      "--help": { "min_ms": 1.211, "median_ms": 1.555, "p95_ms": 2.064, "max_ms": 2.453, "runs": 30 },
+      "--version": { "min_ms": 1.156, "median_ms": 1.364, "p95_ms": 1.668, "max_ms": 1.934, "runs": 30 }
+    }
+  },
+  "static_judge": {
+    "prod_rust_loc": 5081,
+    "loc_limit": 8500,
+    "loc_passed": true,
+    "total_non_blank_loc": 6136,
+    "files_counted": 22,
+    "double_lock_risks": 0,
+    "hardcoded_model_or_secret_hits": 0,
+    "rg_oc_sk_matches": 0
+  },
+  "live_smoke_probe": {
+    "binary": "target/release/evitern.exe",
+    "probe": "seeded-kv",
+    "model": "subq-savant-1.4-free",
+    "prompt_cache_key": "aevitern-037e051b4b30ab1c42cbefe2",
+    "raw_warm_kv_hit_pct": 98.93956816149228,
+    "kv_efficiency_pct": 98.93956816149228,
+    "discrete_ceiling_pct": 100.0,
+    "gcd_page_size": null,
+    "gcd_state": "Calibrating",
+    "turns": [
+      { "prompt_tokens": 7803, "cached_tokens": 0, "output_tokens": 32 },
+      { "prompt_tokens": 7819, "cached_tokens": 7680, "output_tokens": 32 },
+      { "prompt_tokens": 7835, "cached_tokens": 7808, "output_tokens": 32 }
+    ]
+  }
+}

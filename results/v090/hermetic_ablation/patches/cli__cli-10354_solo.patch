@@ -1,0 +1,37 @@
+diff --git a/pkg/cmd/pr/shared/finder.go b/pkg/cmd/pr/shared/finder.go
+index cef4726..28e222e 100644
+--- a/pkg/cmd/pr/shared/finder.go
++++ b/pkg/cmd/pr/shared/finder.go
+@@ -149,7 +149,10 @@ func (f *finder) Find(opts FindOptions) (*api.PullRequest, ghrepo.Interface, err
+ 		} else {
+ 			f.branchName = opts.Selector
+ 		}
+-	} else {
++	} else if f.prNumber == 0 {
++		// Only determine the current branch when it is needed to find the
++		// pull request. A selector such as a PR URL or number has already
++		// identified it, and the current directory may not be a git repository.
+ 		currentBranchName, err := f.branchFn()
+ 		if err != nil {
+ 			return nil, nil, err
+@@ -157,10 +160,16 @@ func (f *finder) Find(opts FindOptions) (*api.PullRequest, ghrepo.Interface, err
+ 		f.branchName = currentBranchName
+ 	}
+ 
+-	// Get the branch config for the current branchName
+-	branchConfig, err := f.branchConfig(f.branchName)
+-	if err != nil {
+-		return nil, nil, err
++	// Get the branch config for the current branchName. This is skipped when we
++	// have no branch name, which is the case when the PR was identified by a URL
++	// or number selector, and avoids running git in a non-repository directory.
++	var branchConfig git.BranchConfig
++	if f.branchName != "" {
++		cfg, err := f.branchConfig(f.branchName)
++		if err != nil {
++			return nil, nil, err
++		}
++		branchConfig = cfg
+ 	}
+ 
+ 	// Determine if the branch is configured to merge to a special PR ref

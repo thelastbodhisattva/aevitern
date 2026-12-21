@@ -1,0 +1,52 @@
+{
+  "verifier": "kv-final-verifier",
+  "gates": {
+    "gate_1_windows_msvc": {
+      "status": "PASS",
+      "fmt_check": "PASS",
+      "clippy_deny_warnings": "PASS",
+      "tests_passed": 179,
+      "tests_failed": 0,
+      "tests_ignored": 0,
+      "baseline_tests": 178,
+      "delta_vs_baseline": 1,
+      "breakdown": {
+        "evitern_cli_unit": 5,
+        "evitern_core_unit": 49,
+        "evitern_core_property_suite": 63,
+        "evitern_runtime_unit": 15,
+        "evitern_runtime_property_suite": 47
+      }
+    },
+    "gate_2_linux_wsl2": {
+      "status": "PASS",
+      "clippy_deny_warnings": "PASS",
+      "tests_passed": 181,
+      "tests_failed": 0,
+      "tests_ignored": 0,
+      "baseline_tests": 180,
+      "delta_vs_baseline": 1,
+      "a4_linux_sandbox_landlock_and_seccomp_enforcement": "PASS",
+      "breakdown": {
+        "evitern_cli_unit": 5,
+        "evitern_core_unit": 49,
+        "evitern_core_property_suite": 63,
+        "evitern_runtime_unit": 15,
+        "evitern_runtime_property_suite": 49
+      }
+    },
+    "gate_3_static_judge_and_security": {
+      "status": "PASS",
+      "prod_rust_loc": 6748,
+      "prod_rust_loc_budget": 7500,
+      "double_lock_risks": 0,
+      "hardcoded_model_or_secret_hits": 0,
+      "rg_oc_sk_crates_matches": 0,
+      "cargo_lock_new_external_crates": 0
+    },
+    "gate_4_live_s_a_stack_bench": {
+      "status": "BLOCKED_PERMISSION_TIMEOUT",
+      "reason": "Unsandboxed command to load OPENCODE_GO_KEY and run live_s_a_stack_bench timed out after 60s waiting for user permission prompt (not an explicit denial)."
+    }
+  }
+}

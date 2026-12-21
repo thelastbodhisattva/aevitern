@@ -1,0 +1,105 @@
+diff --git a/pkg/cmd/pr/shared/finder.go b/pkg/cmd/pr/shared/finder.go
+index cef4726..426bebe 100644
+--- a/pkg/cmd/pr/shared/finder.go
++++ b/pkg/cmd/pr/shared/finder.go
+@@ -137,37 +137,41 @@ func (f *finder) Find(opts FindOptions) (*api.PullRequest, ghrepo.Interface, err
+ 		f.baseRefRepo = repo
+ 	}
+ 
+-	if f.prNumber == 0 && opts.Selector != "" {
+-		// If opts.Selector is a valid number then assume it is the
+-		// PR number unless opts.BaseBranch is specified. This is a
+-		// special case for PR create command which will always want
+-		// to assume that a numerical selector is a branch name rather
+-		// than PR number.
+-		prNumber, err := strconv.Atoi(strings.TrimPrefix(opts.Selector, "#"))
+-		if opts.BaseBranch == "" && err == nil {
+-			f.prNumber = prNumber
++	var branchConfig git.BranchConfig
++	if f.prNumber == 0 {
++		if opts.Selector != "" {
++			// If opts.Selector is a valid number then assume it is the
++			// PR number unless opts.BaseBranch is specified. This is a
++			// special case for PR create command which will always want
++			// to assume that a numerical selector is a branch name rather
++			// than PR number.
++			prNumber, err := strconv.Atoi(strings.TrimPrefix(opts.Selector, "#"))
++			if opts.BaseBranch == "" && err == nil {
++				f.prNumber = prNumber
++			} else {
++				f.branchName = opts.Selector
++			}
+ 		} else {
+-			f.branchName = opts.Selector
++			currentBranchName, err := f.branchFn()
++			if err != nil {
++				return nil, nil, err
++			}
++			f.branchName = currentBranchName
+ 		}
+-	} else {
+-		currentBranchName, err := f.branchFn()
++
++		// Get the branch config for the current branchName
++		cfg, err := f.branchConfig(f.branchName)
+ 		if err != nil {
+ 			return nil, nil, err
+ 		}
+-		f.branchName = currentBranchName
+-	}
++		branchConfig = cfg
+ 
+-	// Get the branch config for the current branchName
+-	branchConfig, err := f.branchConfig(f.branchName)
+-	if err != nil {
+-		return nil, nil, err
+-	}
+-
+-	// Determine if the branch is configured to merge to a special PR ref
+-	prHeadRE := regexp.MustCompile(`^refs/pull/(\d+)/head$`)
+-	if m := prHeadRE.FindStringSubmatch(branchConfig.MergeRef); m != nil {
+-		prNumber, _ := strconv.Atoi(m[1])
+-		f.prNumber = prNumber
++		// Determine if the branch is configured to merge to a special PR ref
++		prHeadRE := regexp.MustCompile(`^refs/pull/(\d+)/head$`)
++		if m := prHeadRE.FindStringSubmatch(branchConfig.MergeRef); m != nil {
++			prNumber, _ := strconv.Atoi(m[1])
++			f.prNumber = prNumber
++		}
+ 	}
+ 
+ 	// Set up HTTP client
+diff --git a/pkg/cmd/pr/shared/finder_test.go b/pkg/cmd/pr/shared/finder_test.go
+index deb3c1b..0dcf776 100644
+--- a/pkg/cmd/pr/shared/finder_test.go
++++ b/pkg/cmd/pr/shared/finder_test.go
+@@ -211,6 +211,29 @@ func TestFind(t *testing.T) {
+ 			wantPR:   13,
+ 			wantRepo: "https://example.org/OWNER/REPO",
+ 		},
++		{
++			name: "PR URL argument outside of a git repository",
++			args: args{
++				selector:   "https://example.org/OWNER/REPO/pull/13",
++				fields:     []string{"id", "number"},
++				baseRepoFn: nil,
++				branchFn: func() (string, error) {
++					return "", errors.New("not a git repository")
++				},
++				branchConfig: func(string) (git.BranchConfig, error) {
++					return git.BranchConfig{}, errors.New("not a git repository")
++				},
++			},
++			httpStub: func(r *httpmock.Registry) {
++				r.Register(
++					httpmock.GraphQL(`query PullRequestByNumber\b`),
++					httpmock.StringResponse(`{"data":{"repository":{
++						"pullRequest":{"number":13}
++					}}}`))
++			},
++			wantPR:   13,
++			wantRepo: "https://example.org/OWNER/REPO",
++		},
+ 		{
+ 			name: "when provided branch argument with an open and closed PR for that branch name, it returns the open PR",
+ 			args: args{

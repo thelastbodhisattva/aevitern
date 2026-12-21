@@ -1,0 +1,42 @@
+diff --git a/balancer/grpclb/grpclb.go b/balancer/grpclb/grpclb.go
+index 80d9c30..6c8e7f2 100644
+--- a/balancer/grpclb/grpclb.go
++++ b/balancer/grpclb/grpclb.go
+@@ -441,8 +441,17 @@ func (lb *lbBalancer) UpdateClientConnState(ccs balancer.ClientConnState) error
+ 
+ 	if lb.ccRemoteLB == nil {
+ 		if len(remoteBalancerAddrs) == 0 {
+-			grpclog.Errorf("grpclb: no remote balancer address is available, should never happen")
+-			return balancer.ErrBadResolverState
++			// grpclb can be selected by loadBalancingConfig even when the
++			// resolver provides no grpclb addresses. There is no remote
++			// balancer to connect to in that case, so fall back to the
++			// resolved backend addresses instead of leaving the client
++			// without any SubConns.
++			grpclog.Warningf("grpclb: no remote balancer address is available, falling back to backends")
++			lb.mu.Lock()
++			lb.resolvedBackendAddrs = backendAddrs
++			lb.refreshSubConns(lb.resolvedBackendAddrs, true, lb.usePickFirst)
++			lb.mu.Unlock()
++			return nil
+ 		}
+ 		// First time receiving resolved addresses, create a cc to remote
+ 		// balancers.
+diff --git a/balancer/grpclb/grpclb_remote_balancer.go b/balancer/grpclb/grpclb_remote_balancer.go
+index d278cde..57c0f3f 100644
+--- a/balancer/grpclb/grpclb_remote_balancer.go
++++ b/balancer/grpclb/grpclb_remote_balancer.go
+@@ -140,6 +140,13 @@ func (lb *lbBalancer) refreshSubConns(backendAddrs []resolver.Address, fallback
+ 			sc.Connect()
+ 			return
+ 		}
++		if len(backendAddrs) == 0 {
++			// Nothing to connect to. Refresh the aggregated state and the
++			// picker so the client doesn't wait on a SubConn that will never
++			// be created.
++			lb.updateStateAndPicker(true, true)
++			return
++		}
+ 		// This bypasses the cc wrapper with SubConn cache.
+ 		sc, err := lb.cc.cc.NewSubConn(backendAddrs, opts)
+ 		if err != nil {

@@ -7,11 +7,14 @@ license.workspace = true
 authors.workspace = true
 readme.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/evitern-runtime"
-description = "Sandboxed QuickJS codemode, HTTP/1.1 keep-alive LLM/SystemOne transport, and two-stage verifier runtime for aevitern"
+description = "Native parallel tools, optional sandboxed QuickJS codemode, HTTP/1.1 keep-alive LLM transport, and two-stage verifier runtime for aevitern"
 keywords = ["ai-agent", "llm", "quickjs", "sse", "mcp"]
 categories = ["asynchronous", "development-tools"]
+
+[features]
+default = ["codemode"]
+codemode = ["dep:rquickjs"]
 
 [lints]
 workspace = true
@@ -26,13 +29,13 @@ hyper.workspace = true
 hyper-rustls.workspace = true
 hyper-util.workspace = true
 libc.workspace = true
-rquickjs.workspace = true
+regex-lite.workspace = true
+rquickjs = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 tokio.workspace = true
 
 # rquickjs-sys 0.9.0 ships prebuilt bindings for Linux x64/arm64, macOS arm64/x64,
 # and Windows x64, but not aarch64-pc-windows-msvc; enable bindgen only there.
 [target.'cfg(all(target_os = "windows", target_arch = "aarch64"))'.dependencies]
-rquickjs = { version = "0.9", features = ["bindgen"] }
+rquickjs = { version = "0.9", features = ["bindgen"], optional = true }

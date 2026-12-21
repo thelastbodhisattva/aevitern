@@ -1,0 +1,1327 @@
+{
+  "benchmark": "ByteDance-Seed/Multi-SWE-bench (pure-Go, N=12)",
+  "model": "subq-savant-1.4-free",
+  "base_url": "https://opencode.ai/inference/go/v1",
+  "evitern_bin": "target/release/evitern.exe",
+  "evitern_bin_bytes": 5140480,
+  "gopls_available": true,
+  "started_at": "2026-12-18T15:13:54Z",
+  "runs": [
+    {
+      "instance_id": "grpc__grpc-go-3201",
+      "repo": "grpc/grpc-go",
+      "arm": "arm2_v070_treesearch",
+      "nonce": "7a03f87e93a3",
+      "wall_s": 315.02,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/grpc__grpc-go-3201_arm2_v070_treesearch.patch",
+      "trace_sha256": "840c35c8b9cdfe69f023e29bdaa5831da33a46d0f5b76e304f0c348f39e74921",
+      "trace_path": "results/v070/swe_pareto/traces/grpc__grpc-go-3201_arm2_v070_treesearch.jsonl",
+      "errors": [
+        "evitern_rc_1: error: branch fanout failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 38,
+      "spills": 0,
+      "prompt_tokens": 1046658,
+      "cached_input": 946688,
+      "uncached_input": 99970,
+      "output": 36206,
+      "warm_prompt_tokens": 1044166,
+      "warm_cached_tokens": 946688,
+      "warm_kv_hit_pct": 90.66,
+      "overall_kv_hit_pct": 90.45,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.169731,
+        "frontier_10x": 1.127006,
+        "anthropic_1_25x_write": 1.201984
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 38
+      },
+      "resp_digests_count": 38,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": null,
+      "stage_a_passed": false,
+      "trace_events_count": 40,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "cli__cli-9938",
+      "repo": "cli/cli",
+      "arm": "arm2_v070_treesearch",
+      "nonce": "0777d4b95401",
+      "wall_s": 205.33,
+      "evitern_rc": 0,
+      "patch_bytes": 1044,
+      "patch_sha256": "de9a21f67684090d44b69a2ac3248f47b82e81a32b2f15f3c55954eeda81b66c",
+      "patch_path": "results/v070/swe_pareto/patches/cli__cli-9938_arm2_v070_treesearch.patch",
+      "trace_sha256": "024ba34ca92725ab8c7dc4ce39d9119ae50f7d6ecbf2fa9841212e52253fe4f1",
+      "trace_path": "results/v070/swe_pareto/traces/cli__cli-9938_arm2_v070_treesearch.jsonl",
+      "errors": [],
+      "turns": 36,
+      "spills": 0,
+      "prompt_tokens": 671217,
+      "cached_input": 591872,
+      "uncached_input": 79345,
+      "output": 10662,
+      "warm_prompt_tokens": 669125,
+      "warm_cached_tokens": 590208,
+      "warm_kv_hit_pct": 88.21,
+      "overall_kv_hit_pct": 88.18,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.09059,
+        "frontier_10x": 0.575527,
+        "anthropic_1_25x_write": 0.635035
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 35
+      },
+      "resp_digests_count": 36,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": null,
+      "stage_a_passed": true,
+      "trace_events_count": 38,
+      "oracle_pass": true,
+      "oracle_reason": "pass",
+      "oracle_rc": 0,
+      "f2p_passed_count": 1,
+      "f2p_total_count": 1,
+      "f2p_failed": [],
+      "p2p_passed_count": 38,
+      "p2p_failed_count": 0
+    },
+    {
+      "instance_id": "grpc__grpc-go-3119",
+      "repo": "grpc/grpc-go",
+      "arm": "arm2_v070_treesearch",
+      "nonce": "38ef27dff912",
+      "wall_s": 244.53,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/grpc__grpc-go-3119_arm2_v070_treesearch.patch",
+      "trace_sha256": "7ffee0edf0d9c1a5f1b5eaca2e04492467540d8ba8846b8807fc82f018557fef",
+      "trace_path": "results/v070/swe_pareto/traces/grpc__grpc-go-3119_arm2_v070_treesearch.jsonl",
+      "errors": [
+        "evitern_rc_1: error: branch fanout failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 38,
+      "spills": 0,
+      "prompt_tokens": 639859,
+      "cached_input": 564992,
+      "uncached_input": 74867,
+      "output": 22817,
+      "warm_prompt_tokens": 637719,
+      "warm_cached_tokens": 563328,
+      "warm_kv_hit_pct": 88.33,
+      "overall_kv_hit_pct": 88.3,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.111317,
+        "frontier_10x": 0.736354,
+        "anthropic_1_25x_write": 0.792504
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 38
+      },
+      "resp_digests_count": 38,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": null,
+      "stage_a_passed": false,
+      "trace_events_count": 40,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "grpc__grpc-go-2735",
+      "repo": "grpc/grpc-go",
+      "arm": "arm2_v070_treesearch",
+      "nonce": "e62bc756d11e",
+      "wall_s": 482.51,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/grpc__grpc-go-2735_arm2_v070_treesearch.patch",
+      "trace_sha256": "17d7c3a1370fc0a0d1725bb4e86b52ffb680698968f02c8d7a221b4ae107766b",
+      "trace_path": "results/v070/swe_pareto/traces/grpc__grpc-go-2735_arm2_v070_treesearch.jsonl",
+      "errors": [
+        "evitern_rc_1: error: branch fanout failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 38,
+      "spills": 0,
+      "prompt_tokens": 670464,
+      "cached_input": 620672,
+      "uncached_input": 49792,
+      "output": 56028,
+      "warm_prompt_tokens": 668299,
+      "warm_cached_tokens": 619008,
+      "warm_kv_hit_pct": 92.62,
+      "overall_kv_hit_pct": 92.57,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.167986,
+        "frontier_10x": 1.175998,
+        "anthropic_1_25x_write": 1.213342
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 37
+      },
+      "resp_digests_count": 38,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": true,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": null,
+      "stage_a_passed": false,
+      "trace_events_count": 40,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "grpc__grpc-go-2631",
+      "repo": "grpc/grpc-go",
+      "arm": "arm2_v070_treesearch",
+      "nonce": "0a32d648e8c6",
+      "wall_s": 353.23,
+      "evitern_rc": 0,
+      "patch_bytes": 3021,
+      "patch_sha256": "751f89a64a809d0fee4bf64751e41859b4e37c9a9841d1cc8d0756356312d827",
+      "patch_path": "results/v070/swe_pareto/patches/grpc__grpc-go-2631_arm2_v070_treesearch.patch",
+      "trace_sha256": "3a0215f72e3f059d66e79fa816bc08e15ec3554c16e3487d1e125e6f57e7bb19",
+      "trace_path": "results/v070/swe_pareto/traces/grpc__grpc-go-2631_arm2_v070_treesearch.jsonl",
+      "errors": [],
+      "turns": 38,
+      "spills": 0,
+      "prompt_tokens": 535846,
+      "cached_input": 490624,
+      "uncached_input": 45222,
+      "output": 29188,
+      "warm_prompt_tokens": 533744,
+      "warm_cached_tokens": 488832,
+      "warm_kv_hit_pct": 91.59,
+      "overall_kv_hit_pct": 91.56,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.105518,
+        "frontier_10x": 0.720673,
+        "anthropic_1_25x_write": 0.75459
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 37,
+        "run_cmd": 1
+      },
+      "resp_digests_count": 38,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": null,
+      "stage_a_passed": true,
+      "trace_events_count": 40,
+      "oracle_pass": true,
+      "oracle_reason": "pass",
+      "oracle_rc": 0,
+      "f2p_passed_count": 1,
+      "f2p_total_count": 1,
+      "f2p_failed": [],
+      "p2p_passed_count": 12,
+      "p2p_failed_count": 0
+    },
+    {
+      "instance_id": "zeromicro__go-zero-2032",
+      "repo": "zeromicro/go-zero",
+      "arm": "arm2_v070_treesearch",
+      "nonce": "e8e013d0716d",
+      "wall_s": 297.21,
+      "evitern_rc": 0,
+      "patch_bytes": 1796,
+      "patch_sha256": "d43b4622b86f0d915ff159319f5cb88b2d3df7f8a34788abf4c199a7bd2a21a3",
+      "patch_path": "results/v070/swe_pareto/patches/zeromicro__go-zero-2032_arm2_v070_treesearch.patch",
+      "trace_sha256": "d1a462e6c44da273497208fdfa12616dfa45b6eee0ef50b791d89987d3c3ca5f",
+      "trace_path": "results/v070/swe_pareto/traces/zeromicro__go-zero-2032_arm2_v070_treesearch.jsonl",
+      "errors": [],
+      "turns": 37,
+      "spills": 0,
+      "prompt_tokens": 588930,
+      "cached_input": 520832,
+      "uncached_input": 68098,
+      "output": 25270,
+      "warm_prompt_tokens": 586724,
+      "warm_cached_tokens": 519168,
+      "warm_kv_hit_pct": 88.49,
+      "overall_kv_hit_pct": 88.44,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.110631,
+        "frontier_10x": 0.739594,
+        "anthropic_1_25x_write": 0.790667
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 28,
+        "read_files_batch": 1,
+        "edit_block": 5,
+        "run_cmd": 4
+      },
+      "resp_digests_count": 37,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": null,
+      "stage_a_passed": true,
+      "trace_events_count": 39,
+      "oracle_pass": false,
+      "oracle_reason": "go_test_rc_1",
+      "oracle_rc": 1,
+      "f2p_passed_count": 0,
+      "f2p_total_count": 0,
+      "f2p_failed": [],
+      "p2p_passed_count": 0,
+      "p2p_failed_count": 0
+    },
+    {
+      "instance_id": "zeromicro__go-zero-1964",
+      "repo": "zeromicro/go-zero",
+      "arm": "arm2_v070_treesearch",
+      "nonce": "e295b0826f56",
+      "wall_s": 385.81,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/zeromicro__go-zero-1964_arm2_v070_treesearch.patch",
+      "trace_sha256": "164c6290ca79edd3f85410aa64e722471ba37f162c29bee4a0d841df20011166",
+      "trace_path": "results/v070/swe_pareto/traces/zeromicro__go-zero-1964_arm2_v070_treesearch.jsonl",
+      "errors": [
+        "evitern_rc_1: error: branch fanout failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 38,
+      "spills": 0,
+      "prompt_tokens": 945136,
+      "cached_input": 873472,
+      "uncached_input": 71664,
+      "output": 31014,
+      "warm_prompt_tokens": 943128,
+      "warm_cached_tokens": 871808,
+      "warm_kv_hit_pct": 92.44,
+      "overall_kv_hit_pct": 92.42,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.141534,
+        "frontier_10x": 0.942244,
+        "anthropic_1_25x_write": 0.995992
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 45,
+        "run_cmd": 2
+      },
+      "resp_digests_count": 38,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": null,
+      "stage_a_passed": false,
+      "trace_events_count": 40,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "zeromicro__go-zero-1821",
+      "repo": "zeromicro/go-zero",
+      "arm": "arm2_v070_treesearch",
+      "nonce": "c67e5f275c47",
+      "wall_s": 384.13,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/zeromicro__go-zero-1821_arm2_v070_treesearch.patch",
+      "trace_sha256": "917fc6167d2e92c4439c0fa8bb2d04e13488db27784774b51d656b3fd610861e",
+      "trace_path": "results/v070/swe_pareto/traces/zeromicro__go-zero-1821_arm2_v070_treesearch.jsonl",
+      "errors": [
+        "evitern_rc_1: error: branch fanout failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 38,
+      "spills": 0,
+      "prompt_tokens": 559599,
+      "cached_input": 503680,
+      "uncached_input": 55919,
+      "output": 43200,
+      "warm_prompt_tokens": 557455,
+      "warm_cached_tokens": 502016,
+      "warm_kv_hit_pct": 90.05,
+      "overall_kv_hit_pct": 90.01,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.139543,
+        "frontier_10x": 0.966861,
+        "anthropic_1_25x_write": 1.0088
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 38
+      },
+      "resp_digests_count": 38,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": null,
+      "stage_a_passed": false,
+      "trace_events_count": 40,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "cli__cli-10354",
+      "repo": "cli/cli",
+      "arm": "arm2_v070_treesearch",
+      "nonce": "ead5da02ad8d",
+      "wall_s": 278.73,
+      "evitern_rc": 0,
+      "patch_bytes": 1523,
+      "patch_sha256": "d8d87df56c83a55af30a400b3c71ed7b52084e0debb0219d29774a5b41c1c2ac",
+      "patch_path": "results/v070/swe_pareto/patches/cli__cli-10354_arm2_v070_treesearch.patch",
+      "trace_sha256": "a33d21715ac8fd73ecc615f1738186322670541802b689f09de495d43fd3042c",
+      "trace_path": "results/v070/swe_pareto/traces/cli__cli-10354_arm2_v070_treesearch.jsonl",
+      "errors": [],
+      "turns": 38,
+      "spills": 0,
+      "prompt_tokens": 834180,
+      "cached_input": 729216,
+      "uncached_input": 104964,
+      "output": 15373,
+      "warm_prompt_tokens": 831877,
+      "warm_cached_tokens": 727552,
+      "warm_kv_hit_pct": 87.46,
+      "overall_kv_hit_pct": 87.42,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.119689,
+        "frontier_10x": 0.764252,
+        "anthropic_1_25x_write": 0.842975
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 36,
+        "read_files_batch": 2
+      },
+      "resp_digests_count": 38,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": null,
+      "stage_a_passed": true,
+      "trace_events_count": 40,
+      "oracle_pass": false,
+      "oracle_reason": "go_test_rc_1",
+      "oracle_rc": 1,
+      "f2p_passed_count": 0,
+      "f2p_total_count": 1,
+      "f2p_failed": [
+        "TestFind"
+      ],
+      "p2p_passed_count": 239,
+      "p2p_failed_count": 1
+    },
+    {
+      "instance_id": "cli__cli-10154",
+      "repo": "cli/cli",
+      "arm": "arm2_v070_treesearch",
+      "nonce": "1c1901c12be2",
+      "wall_s": 336.39,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/cli__cli-10154_arm2_v070_treesearch.patch",
+      "trace_sha256": "715003efb4aa816f235e0201d442b28fdfcf0bc3c50822699ff5a9c34536293d",
+      "trace_path": "results/v070/swe_pareto/traces/cli__cli-10154_arm2_v070_treesearch.jsonl",
+      "errors": [
+        "evitern_rc_1: error: branch fanout failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 38,
+      "spills": 0,
+      "prompt_tokens": 1118313,
+      "cached_input": 1019776,
+      "uncached_input": 98537,
+      "output": 25836,
+      "warm_prompt_tokens": 1116060,
+      "warm_cached_tokens": 1018112,
+      "warm_kv_hit_pct": 91.22,
+      "overall_kv_hit_pct": 91.19,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.151929,
+        "frontier_10x": 0.989084,
+        "anthropic_1_25x_write": 1.062987
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "run_cmd": 40,
+        "read_files_batch": 12,
+        "codemode": 7
+      },
+      "resp_digests_count": 38,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": null,
+      "stage_a_passed": false,
+      "trace_events_count": 40,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "cli__cli-10048",
+      "repo": "cli/cli",
+      "arm": "arm2_v070_treesearch",
+      "nonce": "5e77636104ff",
+      "wall_s": 178.56,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/cli__cli-10048_arm2_v070_treesearch.patch",
+      "trace_sha256": "55b289ab13eb28ca5bde5a9e0d6839231274a170b919bde51e410b38b76b5053",
+      "trace_path": "results/v070/swe_pareto/traces/cli__cli-10048_arm2_v070_treesearch.jsonl",
+      "errors": [
+        "evitern_rc_1: error: branch fanout failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 38,
+      "spills": 0,
+      "prompt_tokens": 788216,
+      "cached_input": 698496,
+      "uncached_input": 89720,
+      "output": 9527,
+      "warm_prompt_tokens": 785814,
+      "warm_cached_tokens": 696832,
+      "warm_kv_hit_pct": 88.68,
+      "overall_kv_hit_pct": 88.62,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.098839,
+        "frontier_10x": 0.621614,
+        "anthropic_1_25x_write": 0.688904
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 38
+      },
+      "resp_digests_count": 38,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": null,
+      "stage_a_passed": false,
+      "trace_events_count": 40,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "cli__cli-9933",
+      "repo": "cli/cli",
+      "arm": "arm2_v070_treesearch",
+      "nonce": "2d9c93ca24ee",
+      "wall_s": 267.62,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/cli__cli-9933_arm2_v070_treesearch.patch",
+      "trace_sha256": "3170c79f8291a32f1cd525fb75796ec613737e1a74ce5ccdd4df91f16ff92234",
+      "trace_path": "results/v070/swe_pareto/traces/cli__cli-9933_arm2_v070_treesearch.jsonl",
+      "errors": [
+        "evitern_rc_1: error: branch fanout failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 38,
+      "spills": 0,
+      "prompt_tokens": 894484,
+      "cached_input": 805760,
+      "uncached_input": 88724,
+      "output": 16880,
+      "warm_prompt_tokens": 892083,
+      "warm_cached_tokens": 804096,
+      "warm_kv_hit_pct": 90.14,
+      "overall_kv_hit_pct": 90.08,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.11841,
+        "frontier_10x": 0.7611,
+        "anthropic_1_25x_write": 0.827643
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 33,
+        "read_files_batch": 5
+      },
+      "resp_digests_count": 38,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": null,
+      "stage_a_passed": false,
+      "trace_events_count": 40,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "grpc__grpc-go-3201",
+      "repo": "grpc/grpc-go",
+      "arm": "arm1_v070_single",
+      "nonce": "1a7cd07370d7",
+      "wall_s": 186.37,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/grpc__grpc-go-3201_arm1_v070_single.patch",
+      "trace_sha256": "3001bf7e042b6eebbe588082172df4f86a8d6d817dcfb452667a30d2d8a57acf",
+      "trace_path": "results/v070/swe_pareto/traces/grpc__grpc-go-3201_arm1_v070_single.jsonl",
+      "errors": [
+        "evitern_rc_1: error: verification failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 20,
+      "spills": 0,
+      "prompt_tokens": 409553,
+      "cached_input": 375552,
+      "uncached_input": 34001,
+      "output": 11043,
+      "warm_prompt_tokens": 407063,
+      "warm_cached_tokens": 375552,
+      "warm_kv_hit_pct": 92.26,
+      "overall_kv_hit_pct": 91.7,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.057864,
+        "frontier_10x": 0.380314,
+        "anthropic_1_25x_write": 0.405814
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 20
+      },
+      "resp_digests_count": 20,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": "step_cap",
+      "stage_a_passed": false,
+      "trace_events_count": 21,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "grpc__grpc-go-3119",
+      "repo": "grpc/grpc-go",
+      "arm": "arm1_v070_single",
+      "nonce": "f6c93d1cd54f",
+      "wall_s": 223.48,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/grpc__grpc-go-3119_arm1_v070_single.patch",
+      "trace_sha256": "248c6fea3ec15a74afceef77e751248fa9ba5f0d928761659497cf498c81f3e1",
+      "trace_path": "results/v070/swe_pareto/traces/grpc__grpc-go-3119_arm1_v070_single.jsonl",
+      "errors": [
+        "evitern_rc_1: error: verification failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 20,
+      "spills": 0,
+      "prompt_tokens": 594624,
+      "cached_input": 544640,
+      "uncached_input": 49984,
+      "output": 14945,
+      "warm_prompt_tokens": 592483,
+      "warm_cached_tokens": 544640,
+      "warm_kv_hit_pct": 91.93,
+      "overall_kv_hit_pct": 91.59,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.082114,
+        "frontier_10x": 0.537519,
+        "anthropic_1_25x_write": 0.575007
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 20
+      },
+      "resp_digests_count": 20,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": "step_cap",
+      "stage_a_passed": false,
+      "trace_events_count": 21,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "grpc__grpc-go-2735",
+      "repo": "grpc/grpc-go",
+      "arm": "arm1_v070_single",
+      "nonce": "8f5c798168a1",
+      "wall_s": 218.79,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/grpc__grpc-go-2735_arm1_v070_single.patch",
+      "trace_sha256": "62d22f02c7fc55ae475ea3e773cfc9565edf78abbc7ddf50f68dfc88426e4f9b",
+      "trace_path": "results/v070/swe_pareto/traces/grpc__grpc-go-2735_arm1_v070_single.jsonl",
+      "errors": [
+        "evitern_rc_1: error: verification failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 20,
+      "spills": 0,
+      "prompt_tokens": 313445,
+      "cached_input": 286080,
+      "uncached_input": 27365,
+      "output": 14556,
+      "warm_prompt_tokens": 311279,
+      "warm_cached_tokens": 286080,
+      "warm_kv_hit_pct": 91.9,
+      "overall_kv_hit_pct": 91.27,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.057099,
+        "frontier_10x": 0.386259,
+        "anthropic_1_25x_write": 0.406783
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 20
+      },
+      "resp_digests_count": 20,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": "step_cap",
+      "stage_a_passed": false,
+      "trace_events_count": 21,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "grpc__grpc-go-2631",
+      "repo": "grpc/grpc-go",
+      "arm": "arm1_v070_single",
+      "nonce": "66380a19518a",
+      "wall_s": 230.5,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/grpc__grpc-go-2631_arm1_v070_single.patch",
+      "trace_sha256": "7471b1b7b6d89527a448e7c71a853fab00f4c584e74d4469db6c438e5f021196",
+      "trace_path": "results/v070/swe_pareto/traces/grpc__grpc-go-2631_arm1_v070_single.jsonl",
+      "errors": [
+        "evitern_rc_1: error: verification failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 20,
+      "spills": 0,
+      "prompt_tokens": 347865,
+      "cached_input": 318720,
+      "uncached_input": 29145,
+      "output": 16458,
+      "warm_prompt_tokens": 345767,
+      "warm_cached_tokens": 318720,
+      "warm_kv_hit_pct": 92.18,
+      "overall_kv_hit_pct": 91.62,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.063424,
+        "frontier_10x": 0.429921,
+        "anthropic_1_25x_write": 0.45178
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 20
+      },
+      "resp_digests_count": 20,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": "step_cap",
+      "stage_a_passed": false,
+      "trace_events_count": 21,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "zeromicro__go-zero-2032",
+      "repo": "zeromicro/go-zero",
+      "arm": "arm1_v070_single",
+      "nonce": "0584156b7f1e",
+      "wall_s": 250.49,
+      "evitern_rc": 0,
+      "patch_bytes": 1823,
+      "patch_sha256": "92b563a934259d8f7d1de122021d789ba7c875c0441ce5872e146d926bcec8f3",
+      "patch_path": "results/v070/swe_pareto/patches/zeromicro__go-zero-2032_arm1_v070_single.patch",
+      "trace_sha256": "8787500146910c754d1f765140f3e7388e09755f62b75304d105785ee5fe47f1",
+      "trace_path": "results/v070/swe_pareto/traces/zeromicro__go-zero-2032_arm1_v070_single.jsonl",
+      "errors": [],
+      "turns": 20,
+      "spills": 0,
+      "prompt_tokens": 475580,
+      "cached_input": 432000,
+      "uncached_input": 43580,
+      "output": 14231,
+      "warm_prompt_tokens": 473374,
+      "warm_cached_tokens": 432000,
+      "warm_kv_hit_pct": 91.26,
+      "overall_kv_hit_pct": 90.84,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.071852,
+        "frontier_10x": 0.473805,
+        "anthropic_1_25x_write": 0.50649
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 20
+      },
+      "resp_digests_count": 20,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": "step_cap",
+      "stage_a_passed": true,
+      "trace_events_count": 21,
+      "oracle_pass": false,
+      "oracle_reason": "go_test_rc_1",
+      "oracle_rc": 1,
+      "f2p_passed_count": 0,
+      "f2p_total_count": 0,
+      "f2p_failed": [],
+      "p2p_passed_count": 0,
+      "p2p_failed_count": 0
+    },
+    {
+      "instance_id": "zeromicro__go-zero-1964",
+      "repo": "zeromicro/go-zero",
+      "arm": "arm1_v070_single",
+      "nonce": "50f1ab501518",
+      "wall_s": 216.32,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/zeromicro__go-zero-1964_arm1_v070_single.patch",
+      "trace_sha256": "b960f8a83f5c740d98cae6f8cd6192cc80e2f3f6f7938be56073b73cdcdfbcf8",
+      "trace_path": "results/v070/swe_pareto/traces/zeromicro__go-zero-1964_arm1_v070_single.jsonl",
+      "errors": [
+        "evitern_rc_1: error: HTTP 400 https://opencode.ai/inference/go/v1/chat/completions: {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"messages[30].tool_calls: duplicate tool call ID dsml_0\"}}\n"
+      ],
+      "turns": 15,
+      "spills": 1,
+      "prompt_tokens": 328313,
+      "cached_input": 294528,
+      "uncached_input": 33785,
+      "output": 10817,
+      "warm_prompt_tokens": 326286,
+      "warm_cached_tokens": 292864,
+      "warm_kv_hit_pct": 89.76,
+      "overall_kv_hit_pct": 89.71,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.053253,
+        "frontier_10x": 0.351968,
+        "anthropic_1_25x_write": 0.377307
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 15
+      },
+      "resp_digests_count": 15,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": null,
+      "stage_a_passed": false,
+      "trace_events_count": 15,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "cli__cli-10354",
+      "repo": "cli/cli",
+      "arm": "arm1_v070_single",
+      "nonce": "273c80a72dac",
+      "wall_s": 193.3,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/cli__cli-10354_arm1_v070_single.patch",
+      "trace_sha256": "fa5fa8c4bdc9ae4533171580b05063bc690b282fd36f474713280f4859337af8",
+      "trace_path": "results/v070/swe_pareto/traces/cli__cli-10354_arm1_v070_single.jsonl",
+      "errors": [
+        "evitern_rc_1: error: verification failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 20,
+      "spills": 0,
+      "prompt_tokens": 341728,
+      "cached_input": 310144,
+      "uncached_input": 31584,
+      "output": 10242,
+      "warm_prompt_tokens": 339426,
+      "warm_cached_tokens": 310144,
+      "warm_kv_hit_pct": 91.37,
+      "overall_kv_hit_pct": 90.76,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.051783,
+        "frontier_10x": 0.341425,
+        "anthropic_1_25x_write": 0.365113
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 20
+      },
+      "resp_digests_count": 20,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": "step_cap",
+      "stage_a_passed": false,
+      "trace_events_count": 21,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "zeromicro__go-zero-1821",
+      "repo": "zeromicro/go-zero",
+      "arm": "arm1_v070_single",
+      "nonce": "52ffa65504b0",
+      "wall_s": 242.71,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/zeromicro__go-zero-1821_arm1_v070_single.patch",
+      "trace_sha256": "20f77bbe63278572eaa4e798646a3bee06595ee7e2c6efb489d49105b455c884",
+      "trace_path": "results/v070/swe_pareto/traces/zeromicro__go-zero-1821_arm1_v070_single.jsonl",
+      "errors": [
+        "evitern_rc_1: error: verification failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 20,
+      "spills": 0,
+      "prompt_tokens": 462469,
+      "cached_input": 427904,
+      "uncached_input": 34565,
+      "output": 16862,
+      "warm_prompt_tokens": 460326,
+      "warm_cached_tokens": 426240,
+      "warm_kv_hit_pct": 92.6,
+      "overall_kv_hit_pct": 92.53,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.072402,
+        "frontier_10x": 0.484996,
+        "anthropic_1_25x_write": 0.51092
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 16,
+        "read_files_batch": 4
+      },
+      "resp_digests_count": 20,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": "step_cap",
+      "stage_a_passed": false,
+      "trace_events_count": 21,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "cli__cli-10048",
+      "repo": "cli/cli",
+      "arm": "arm1_v070_single",
+      "nonce": "bcae4b2d86e5",
+      "wall_s": 174.84,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/cli__cli-10048_arm1_v070_single.patch",
+      "trace_sha256": "5eb03293855baf303ceeaac26127017785a56db800a97c881142ae7a3583736c",
+      "trace_path": "results/v070/swe_pareto/traces/cli__cli-10048_arm1_v070_single.jsonl",
+      "errors": [
+        "evitern_rc_1: error: verification failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 20,
+      "spills": 0,
+      "prompt_tokens": 806117,
+      "cached_input": 743680,
+      "uncached_input": 62437,
+      "output": 11874,
+      "warm_prompt_tokens": 803713,
+      "warm_cached_tokens": 743680,
+      "warm_kv_hit_pct": 92.53,
+      "overall_kv_hit_pct": 92.25,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.09215,
+        "frontier_10x": 0.588525,
+        "anthropic_1_25x_write": 0.635353
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 20
+      },
+      "resp_digests_count": 20,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": "step_cap",
+      "stage_a_passed": false,
+      "trace_events_count": 21,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "cli__cli-10154",
+      "repo": "cli/cli",
+      "arm": "arm1_v070_single",
+      "nonce": "97ba75a41867",
+      "wall_s": 230.41,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/cli__cli-10154_arm1_v070_single.patch",
+      "trace_sha256": "a1a44f9e873636d6146cd6dd8051b234824eef8a759c078c7c91c956faa321db",
+      "trace_path": "results/v070/swe_pareto/traces/cli__cli-10154_arm1_v070_single.jsonl",
+      "errors": [
+        "evitern_rc_1: error: verification failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 20,
+      "spills": 0,
+      "prompt_tokens": 653861,
+      "cached_input": 605696,
+      "uncached_input": 48165,
+      "output": 18814,
+      "warm_prompt_tokens": 651611,
+      "warm_cached_tokens": 605696,
+      "warm_kv_hit_pct": 92.95,
+      "overall_kv_hit_pct": 92.63,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.091995,
+        "frontier_10x": 0.608414,
+        "anthropic_1_25x_write": 0.644538
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 20
+      },
+      "resp_digests_count": 20,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": "step_cap",
+      "stage_a_passed": false,
+      "trace_events_count": 21,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "cli__cli-9938",
+      "repo": "cli/cli",
+      "arm": "arm1_v070_single",
+      "nonce": "717132a518be",
+      "wall_s": 149.4,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/cli__cli-9938_arm1_v070_single.patch",
+      "trace_sha256": "3e1863938b7deb69daa7eb846e136601c3ee118ff092a6e25e863759cc2f11c8",
+      "trace_path": "results/v070/swe_pareto/traces/cli__cli-9938_arm1_v070_single.jsonl",
+      "errors": [
+        "evitern_rc_1: error: verification failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 20,
+      "spills": 0,
+      "prompt_tokens": 524261,
+      "cached_input": 482048,
+      "uncached_input": 42213,
+      "output": 5310,
+      "warm_prompt_tokens": 522172,
+      "warm_cached_tokens": 482048,
+      "warm_kv_hit_pct": 92.32,
+      "overall_kv_hit_pct": 91.95,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.055829,
+        "frontier_10x": 0.350903,
+        "anthropic_1_25x_write": 0.382563
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 20
+      },
+      "resp_digests_count": 20,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": "step_cap",
+      "stage_a_passed": false,
+      "trace_events_count": 21,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    },
+    {
+      "instance_id": "cli__cli-9933",
+      "repo": "cli/cli",
+      "arm": "arm1_v070_single",
+      "nonce": "b06df650a2cd",
+      "wall_s": 224.52,
+      "evitern_rc": 1,
+      "patch_bytes": 0,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_path": "results/v070/swe_pareto/patches/cli__cli-9933_arm1_v070_single.patch",
+      "trace_sha256": "8739f3b45d4c1a0da76f0a36806ffa62912196ae06d5c5faca35c71bc9846c11",
+      "trace_path": "results/v070/swe_pareto/traces/cli__cli-9933_arm1_v070_single.jsonl",
+      "errors": [
+        "evitern_rc_1: error: verification failed\nhint: inspect failing tests or git diff before re-running `evitern verify`.\n"
+      ],
+      "turns": 20,
+      "spills": 0,
+      "prompt_tokens": 385445,
+      "cached_input": 354432,
+      "uncached_input": 31013,
+      "output": 11454,
+      "warm_prompt_tokens": 383027,
+      "warm_cached_tokens": 352768,
+      "warm_kv_hit_pct": 92.1,
+      "overall_kv_hit_pct": 91.95,
+      "actual_usd": 0.0,
+      "counterfactual_usd": {
+        "open_weights_10x": 0.056136,
+        "frontier_10x": 0.371179,
+        "anthropic_1_25x_write": 0.394438
+      },
+      "user_agents": [
+        "evitern/0.6.0"
+      ],
+      "tool_calls_by_name": {
+        "codemode": 20
+      },
+      "resp_digests_count": 20,
+      "effort_stepdowns": 0,
+      "adv_repro_accepted": false,
+      "crossover_tried": false,
+      "crossover_won": false,
+      "stop_reason": "step_cap",
+      "stage_a_passed": false,
+      "trace_events_count": 21,
+      "oracle_pass": false,
+      "oracle_reason": "empty_patch",
+      "oracle_rc": -1
+    }
+  ],
+  "summary": {
+    "arm0_v040_archived": {
+      "n_tasks": 12,
+      "resolved": 0,
+      "resolve_rate_pct": 0.0,
+      "source": "results/v040/final/live_exp2_swe_patching.json"
+    },
+    "arm1_v070_single": {
+      "n_tasks": 12,
+      "resolved": 0,
+      "resolve_rate_pct": 0.0,
+      "nonempty_patches": 1,
+      "total_turns": 235,
+      "mean_turns": 19.58,
+      "total_spills": 1,
+      "total_wall_s": 2541.13,
+      "mean_wall_s": 211.76,
+      "raw_tokens": {
+        "uncached_input": 467837,
+        "cached_input": 5175424,
+        "output": 156606,
+        "total_prompt": 5643261
+      },
+      "overall_kv_hit_pct": 91.71,
+      "warm_kv_hit_pct": 92.06,
+      "actual_usd": 0.0,
+      "counterfactual_cards": {
+        "open_weights_10x": {
+          "total_usd": 0.8059,
+          "usd_per_task": 0.0672,
+          "usd_per_resolved": null
+        },
+        "frontier_10x": {
+          "total_usd": 5.3052,
+          "usd_per_task": 0.4421,
+          "usd_per_resolved": null
+        },
+        "anthropic_1_25x_write": {
+          "total_usd": 5.6561,
+          "usd_per_task": 0.4713,
+          "usd_per_resolved": null
+        }
+      },
+      "adv_repro_accepted_count": 0,
+      "crossover_tried_count": 0,
+      "crossover_won_count": 0
+    },
+    "arm2_v070_treesearch": {
+      "n_tasks": 12,
+      "resolved": 2,
+      "resolve_rate_pct": 16.67,
+      "nonempty_patches": 4,
+      "total_turns": 453,
+      "mean_turns": 37.75,
+      "total_spills": 0,
+      "total_wall_s": 3729.07,
+      "mean_wall_s": 310.76,
+      "raw_tokens": {
+        "uncached_input": 926822,
+        "cached_input": 8366080,
+        "output": 322001,
+        "total_prompt": 9292902
+      },
+      "overall_kv_hit_pct": 90.03,
+      "warm_kv_hit_pct": 90.09,
+      "actual_usd": 0.0,
+      "counterfactual_cards": {
+        "open_weights_10x": {
+          "total_usd": 1.5257,
+          "usd_per_task": 0.1271,
+          "usd_per_resolved": 0.7629
+        },
+        "frontier_10x": {
+          "total_usd": 10.1203,
+          "usd_per_task": 0.8434,
+          "usd_per_resolved": 5.0602
+        },
+        "anthropic_1_25x_write": {
+          "total_usd": 10.8154,
+          "usd_per_task": 0.9013,
+          "usd_per_resolved": 5.4077
+        }
+      },
+      "adv_repro_accepted_count": 1,
+      "crossover_tried_count": 0,
+      "crossover_won_count": 0
+    }
+  },
+  "paired_stats_arm1_vs_v040": {
+    "paired_n": 12,
+    "new_resolved": 0,
+    "mcnemar_exact_p": 1.0
+  },
+  "paired_stats_arm2_vs_arm1": {
+    "paired_n": 12,
+    "contingency": {
+      "both_pass": 0,
+      "arm2_only": 2,
+      "arm1_only": 0,
+      "both_fail": 10
+    },
+    "mcnemar_exact_p": 0.5,
+    "bootstrap_95ci_delta_resolve": [
+      0.0,
+      0.4167
+    ]
+  },
+  "paired_stats_arm2_vs_v040": {
+    "paired_n": 12,
+    "new_resolved": 2,
+    "mcnemar_exact_p": 0.5
+  },
+  "finished_at": "2026-12-18T16:47:58Z"
+}

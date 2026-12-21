@@ -1,0 +1,26 @@
+diff --git a/rest/engine.go b/rest/engine.go
+index 53d536a..164dee4 100644
+--- a/rest/engine.go
++++ b/rest/engine.go
+@@ -10,6 +10,7 @@ import (
+ 	"github.com/justinas/alice"
+ 	"github.com/zeromicro/go-zero/core/codec"
+ 	"github.com/zeromicro/go-zero/core/load"
++	"github.com/zeromicro/go-zero/core/logx"
+ 	"github.com/zeromicro/go-zero/core/stat"
+ 	"github.com/zeromicro/go-zero/rest/handler"
+ 	"github.com/zeromicro/go-zero/rest/httpx"
+@@ -103,8 +104,12 @@ func (ng *engine) bindRoute(fr featuredRoutes, router httpx.Router, metrics *sta
+ 		chain = chain.Append(convertMiddleware(middleware))
+ 	}
+ 	handle := chain.ThenFunc(route.Handler)
++	if err := router.Handle(route.Method, route.Path, handle); err != nil {
++		return err
++	}
+ 
+-	return router.Handle(route.Method, route.Path, handle)
++	logx.Infof("[HTTP] %s %s", route.Method, route.Path)
++	return nil
+ }
+ 
+ func (ng *engine) bindRoutes(router httpx.Router) error {

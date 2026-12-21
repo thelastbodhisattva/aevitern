@@ -1,0 +1,58 @@
+diff --git a/rest/handler/recoverhandler.go b/rest/handler/recoverhandler.go
+index 830cea8..42aae6f 100644
+--- a/rest/handler/recoverhandler.go
++++ b/rest/handler/recoverhandler.go
+@@ -4,16 +4,32 @@ import (
+ 	"fmt"
+ 	"net/http"
+ 	"runtime/debug"
++	"sync"
+ 
+ 	"github.com/zeromicro/go-zero/rest/internal"
+ )
+ 
++// RecoverHandlerFunc defines the method to customize the recover handling.
++type RecoverHandlerFunc func(w http.ResponseWriter, r *http.Request, err error)
++
++var (
++	recoverHandler RecoverHandlerFunc
++	recoverLock    sync.RWMutex
++)
++
+ // RecoverHandler returns a middleware that recovers if panic happens.
+ func RecoverHandler(next http.Handler) http.Handler {
+ 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+ 		defer func() {
+ 			if result := recover(); result != nil {
+-				internal.Error(r, fmt.Sprintf("%v\n%s", result, debug.Stack()))
++				err := fmt.Errorf("%v\n%s", result, debug.Stack())
++				internal.Error(r, err)
++
++				if handler := getRecoverHandler(); handler != nil {
++					handler(w, r, err)
++					return
++				}
++
+ 				w.WriteHeader(http.StatusInternalServerError)
+ 			}
+ 		}()
+@@ -21,3 +37,19 @@ func RecoverHandler(next http.Handler) http.Handler {
+ 		next.ServeHTTP(w, r)
+ 	})
+ }
++
++// SetRecoverHandler sets the recover handler, which is called on panic.
++// The default behavior is to write http.StatusInternalServerError into the response.
++func SetRecoverHandler(handler RecoverHandlerFunc) {
++	recoverLock.Lock()
++	defer recoverLock.Unlock()
++
++	recoverHandler = handler
++}
++
++func getRecoverHandler() RecoverHandlerFunc {
++	recoverLock.RLock()
++	defer recoverLock.RUnlock()
++
++	return recoverHandler
++}

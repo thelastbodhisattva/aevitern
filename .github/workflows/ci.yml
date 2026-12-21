@@ -55,8 +55,21 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
 
+      - name: Validate PowerShell installer syntax
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("scripts/install.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.ToString() }
+            exit 1
+          }
+
       - name: Run Clippy (zero warnings)
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: |
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked -p evitern-cli --no-default-features --all-targets -- -D warnings
 
       - name: Run workspace test suite (zero skips)
         run: cargo test --locked --workspace
@@ -80,8 +93,30 @@ jobs:
       - name: Validate POSIX installer syntax
         run: sh -n scripts/install.sh
 
+      - name: Smoke-test CycloneDX SBOM generation
+        run: python3 scripts/gen_sbom.py --tag v1.0.0-ci --out /tmp/sbom.cdx.json
+
       - name: Security audit (cargo-audit)
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+
+  msrv:
+    name: MSRV 1.89 Check
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust 1.89 toolchain
+        uses: dtolnay/rust-toolchain@1.89
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ci-msrv-1.89
+
+      - name: Check workspace against MSRV 1.89
+        run: cargo check --locked --workspace --all-targets

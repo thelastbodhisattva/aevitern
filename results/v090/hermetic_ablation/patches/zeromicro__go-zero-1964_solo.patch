@@ -1,0 +1,36 @@
+diff --git a/rest/engine.go b/rest/engine.go
+index 53d536a..93bc9fa 100644
+--- a/rest/engine.go
++++ b/rest/engine.go
+@@ -10,6 +10,7 @@ import (
+ 	"github.com/justinas/alice"
+ 	"github.com/zeromicro/go-zero/core/codec"
+ 	"github.com/zeromicro/go-zero/core/load"
++	"github.com/zeromicro/go-zero/core/logx"
+ 	"github.com/zeromicro/go-zero/core/stat"
+ 	"github.com/zeromicro/go-zero/rest/handler"
+ 	"github.com/zeromicro/go-zero/rest/httpx"
+@@ -109,6 +110,7 @@ func (ng *engine) bindRoute(fr featuredRoutes, router httpx.Router, metrics *sta
+ 
+ func (ng *engine) bindRoutes(router httpx.Router) error {
+ 	metrics := ng.createMetrics()
++	ng.printRoutes()
+ 
+ 	for _, fr := range ng.routes {
+ 		if err := ng.bindFeaturedRoutes(router, fr, metrics); err != nil {
+@@ -119,6 +121,15 @@ func (ng *engine) bindRoutes(router httpx.Router) error {
+ 	return nil
+ }
+ 
++// printRoutes logs all the routes that the engine holds.
++func (ng *engine) printRoutes() {
++	for _, fr := range ng.routes {
++		for _, route := range fr.routes {
++			logx.Infof("[HTTP] %s %s", route.Method, route.Path)
++		}
++	}
++}
++
+ func (ng *engine) checkedMaxBytes(bytes int64) int64 {
+ 	if bytes > 0 {
+ 		return bytes

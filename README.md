@@ -1,37 +1,40 @@
 # aevitern
 
-**A minimalist, KV-cache-optimal, crash-durable Rust terminal coding-agent harness.**
+**A compact, KV-cache-optimal, crash-durable Rust coding-agent harness built around one endless session.**
 
 [![CI](https://github.com/thelastbodhisattva/aevitern/actions/workflows/ci.yml/badge.svg)](https://github.com/thelastbodhisattva/aevitern/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/thelastbodhisattva/aevitern?include_prereleases&label=release)](https://github.com/thelastbodhisattva/aevitern/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.89%2B-orange.svg)](Cargo.toml)
-[![Binary](https://img.shields.io/badge/binary-%3C%205%20MiB%20static-brightgreen.svg)](#installation)
+[![Binary](https://img.shields.io/badge/binary-~4.9%20MiB%20static-brightgreen.svg)](#installation)
+[![TLA+](https://img.shields.io/badge/TLA%2B-20%2F20%20TLC%20verified-informational.svg)](specs/tla/tlc-results.json)
 
-[Install](#installation) · [Quickstart](#quickstart) · [Architecture](#architecture) · [CLI & TUI](#cli-and-tui-reference) · [Benchmarks](#live-multi-model-benchmarks) · [Verification](#verification-and-security) · [Research Paper](docs/aevitern-v040-kv-cache-research-paper.pdf)
+[Install](#installation) · [Quickstart](#quickstart) · [Architecture](#architecture) · [CLI & TUI](#cli-and-tui-reference) · [Benchmarks](#benchmarks-and-live-verification) · [Verification](#verification-formal-proofs-and-security) · [Research Papers](#research-papers-and-documentation)
 
 <p align="center">
-  <img src="figures/aevitern-demo.gif" alt="Live aevitern heavy session over 8 Rust files (559,572 prompt tokens, 11/11 deterministic pass, 99.81% warm KV-cache hit, jev-1.14 System-1 triage, /ste toggle, keep-alive heartbeat, and 3-worker staggered swarm)" width="100%" />
+  <img src="figures/aevitern-demo.gif" alt="Live aevitern heavy session over 8 Rust files (559,572 prompt tokens, 11/11 deterministic pass, 99.81% warm KV-cache hit, System-1 triage, /ste toggle, keep-alive heartbeat, and 3-worker staggered swarm)" width="100%" />
   <br />
-  <sub><em>Recorded live: 8 real Rust files (184 KB), 559,572 prompt tokens, 11/11 deterministic pass, 99.81% warm KV hit, native System-1 triage, mid-session <code>/ste</code>, HTTPS keep-alive, and 3-worker staggered swarm.</em></sub>
+  <sub><em>Recorded live: 8 real Rust files (184 KB), 559,572 prompt tokens, 11/11 deterministic pass, 99.81% warm KV hit, System-1 triage, mid-session <code>/ste</code>, HTTPS keep-alive, and 3-worker staggered swarm.</em></sub>
 </p>
 
 ---
 
 ## Why `aevitern`?
 
-Coding agents burn most of their API budget re-prefilling invalidated KV caches, lose state on mid-step crashes, and ship heavy runtime stacks. `aevitern` (`evitern`) solves those failure modes in one static Rust binary:
+Most coding agents burn API budgets re-prefilling invalidated KV caches, lose state when a turn crashes, stall on brittle line-number diffs, and ship heavy runtime stacks. `aevitern` (`evitern`) fixes those failure modes in one Rust binary:
 
-- **Persistent ~99% KV-cache reuse:** Freezes prompt prefixes byte-for-byte across turns, idle gaps, and multi-worker fanouts, cutting live cost per passing task by **87.10%** and wire bytes by **62.60%**.
-- **Single-commit crash durability:** Stores step state, tool-effect replay guards, compressed BLAKE3 file snapshots, and lossless transcripts inside one SQLite WAL database (`synchronous = FULL`).
-- **Sandboxed execution and independent verification:** Runs model-generated orchestration inside a frozen QuickJS sandbox (`codemode`) and gates patches through host tests (`Stage A`) before a clean-context diff review (`Stage B`).
-- **Zero-dependency single binary:** Compiles three Rust crates (`6,711` production LoC) into one `< 5 MiB` static executable with bundled SQLite (`3.54.1`) and pure-Rust `rustls` TLS. You bring your own provider, model, and API key.
+- **One Endless Session (`OptChat v2` + Tri-Provider Frozen KV Cache):** Locks prompt prefixes byte-for-byte across OpenAI `/v1/chat/completions`, OpenAI `/v1/responses` (`encrypted_content`), Anthropic Messages (4-slot `cache_control`, opt-in `1h` TTL, adaptive thinking, intact multi-turn thinking blocks), and Native Gemini (`cachedContent`, `thoughtSignature`). Pairs zero-LLM Tier-1 folding and isolated `branch_and_fold` subagents (`System-1 + CodeMode`) with `OptChat v2` background shadow compaction (`70%` soft-water / `85%` high-water, `0 ms` atomic swap) and lossless SQLite `recall_history` zoom.
+- **Polyglot Editing, LSP Deltas, and `CodeMode`:** Ships 9+1 native parallel wire tools (`read_files`, `regex-lite` `grep`, gitignore-aware `glob`, atomic multi-file `tx_patch` v2 with `create|modify|delete|rename`, CRLF preservation, bottom-to-top hunk splicing, and `scope::name` selectors, `lsp` with LSP 3.17 diagnostic deltas across Rust/Go/Python/TS/C++/Java, `repo_map`, `run_cmd`, `spawn_agent`, `recall_history`, `call_mcp`). Adds lazy `OnceLock` QuickJS `codemode` (`default = ["codemode"]`, opt-out via `--no-default-features`).
+- **Crash-Durable Ledger, Safe-by-Default Sandbox, and Multi-Surface Runtime:** Stores step state, tool-effect replay guards, BLAKE3 file snapshots (`Ctrl-Z` atomic undo including commit-#1 greenfield file deletion), `/fork <cas_id>` transcript slicing, and lossless `--resume latest` in one SQLite WAL database (`synchronous = FULL`). Defaults to `ApprovalMode::WorkspaceWrite` with credential-store read denies (`.env`, `.ssh`, `.aws`, `.git`, `.evitern`), destructive/network escalation checks, Linux Landlock + seccomp BPF, macOS Seatbelt, Windows Job Objects, and `--hermetic` air-gap mode. Runs as a Ratatui TUI, headless CLI, detachable `daemon`/`attach`, or stdio ACP (`serve --acp`) with stdio and Streamable-HTTP MCP.
+- **Small Single Binary (`~4.9 MiB`, `1.31 ms` Linux Cold-Start):** Compiles three Rust crates (`26,609` prod LoC) into one executable: **`4.89 MiB`** (`5,128,704 B`) Windows x64 and **`4.85 MiB`** (`5,087,024 B`) Linux x64 with `codemode`, or **`4.29 MiB` / `4.65 MiB`** without `codemode`. Bundles SQLite `3.54.1` and `rustls` with native OS trust roots. Ships with zero hardcoded models, providers, or API keys.
+
+---
 
 ## Installation
 
 ### One-Line Verified Installers (Recommended)
 
-The installers detect your OS and CPU architecture, verify the `SHA256SUMS.txt` digest before extracting, install `evitern` into your user `PATH`, and clear macOS Gatekeeper quarantine attributes.
+The installers detect your OS and CPU architecture, check the `SHA256SUMS.txt` digest before extracting, place `evitern` on your user `PATH`, and clear macOS Gatekeeper quarantine attributes.
 
 **macOS & Linux:**
 ```sh
@@ -45,44 +48,57 @@ irm https://github.com/thelastbodhisattva/aevitern/releases/latest/download/inst
 
 ### Prebuilt Release Binaries
 
-Download archives directly from [GitHub Releases](https://github.com/thelastbodhisattva/aevitern/releases):
+Download archives from [GitHub Releases](https://github.com/thelastbodhisattva/aevitern/releases):
 
 | Platform | Archive |
 | --- | --- |
-| Windows (x64) | `evitern-v0.4.0-windows-x64.zip` |
-| Windows (ARM64) | `evitern-v0.4.0-windows-arm64.zip` |
-| macOS (Apple Silicon) | `evitern-v0.4.0-macos-apple-silicon.tar.gz` |
-| macOS (Intel x64) | `evitern-v0.4.0-macos-intel.tar.gz` |
-| Linux (x64) | `evitern-v0.4.0-linux-x64.tar.gz` |
-| Linux (ARM64) | `evitern-v0.4.0-linux-arm64.tar.gz` |
+| Windows (x64) | `evitern-v1.0.0-windows-x64.zip` |
+| Windows (ARM64) | `evitern-v1.0.0-windows-arm64.zip` |
+| macOS (Apple Silicon) | `evitern-v1.0.0-macos-apple-silicon.tar.gz` |
+| macOS (Intel x64) | `evitern-v1.0.0-macos-intel.tar.gz` |
+| Linux (x64) | `evitern-v1.0.0-linux-x64.tar.gz` |
+| Linux (x64 static musl) | `evitern-v1.0.0-linux-x64-musl.tar.gz` |
+| Linux (ARM64) | `evitern-v1.0.0-linux-arm64.tar.gz` |
 
 ### From Source or crates.io
 
 Requires Rust `1.89+` (edition 2024):
 
 ```sh
-# Build from source
+# Standard build (includes QuickJS codemode)
 git clone https://github.com/thelastbodhisattva/aevitern.git
 cd aevitern
 cargo build --locked --release --bin evitern
 
+# Minimal build without QuickJS codemode (~4.29 MiB Win / ~4.65 MiB Linux)
+cargo build --locked --release --no-default-features -p evitern-cli --bin evitern
+
 # Or install from crates.io (once published)
-cargo install evitern-cli
+cargo install --locked evitern-cli
 ```
+
+---
 
 ## Quickstart
 
 `evitern` ships with zero hardcoded models, providers, or credentials.
 
 ```sh
-# 1. Configure your provider, model roles, and optional System-1 router
+# 1. Interactive setup wizard (1-key presets: OpenAI, Anthropic, Gemini, Local)
 evitern init
 
 # 2. Launch the Ratatui terminal HUD backed by a crash-durable SQLite ledger
 evitern tui --db .evitern/ledger.sqlite
 
-# 3. Run the two-stage execution-backed verifier against a repository
+# 3. Run a headless coding session (with optional --resume latest or --hermetic)
+evitern run "Refactor parser module and add unit tests" --repo . --test-cmd "cargo test --offline"
+
+# 4. Run the polyglot two-stage verifier
 evitern verify --repo . --test-cmd "cargo test --offline" --problem "Fix parser edge case"
+
+# 5. Run as an IDE Agent Client Protocol (ACP) server or detachable daemon
+evitern serve --acp --repo .
+evitern daemon --repo .
 ```
 
 <details>
@@ -90,15 +106,14 @@ evitern verify --repo . --test-cmd "cargo test --offline" --problem "Fix parser 
 
 ```sh
 evitern init --non-interactive \
-  --mode solo \
-  --provider my-provider \
+  --mode asymmetric \
+  --provider gateway \
   --protocol openai \
   --base-url https://api.example.com/v1 \
   --api-key-env MY_API_KEY \
-  --coordinator-model my-model \
-  --system1-protocol system_one \
-  --system1-base-url https://api.example.com/systemone/v1/systemone \
-  --system1-model my-s1-model \
+  --coordinator-model your-frontier-model \
+  --worker-model your-fast-model \
+  --system1-model your-fast-model \
   --verify
 ```
 
@@ -106,53 +121,70 @@ evitern init --non-interactive \
 output_style = "default" # "default" | "ste80"
 
 [orchestration]
-mode = "solo"            # "solo" | "asymmetric"
-soft_water_ratio = 0.6
-working_ledger_max_tokens = 500
-max_host_cmd_timeout_s = 86400
-allow_disjoint_write_swarm = false
+mode = "asymmetric"      # "solo" | "asymmetric"
+max_concurrent_workers = 4
+max_subagent_depth = 1
+soft_water_ratio = 0.70
 kv_keepalive_interval_s = 120
 
-[providers.gateway]
-protocol = "open_ai_compatible"
+[providers.openai]
+protocol = "open_ai_responses" # "open_ai_compatible" | "open_ai_responses" | "anthropic_compatible" | "gemini"
 base_url = "https://api.example.com/v1"
 auth_mode = "api_key"
 api_key_env = "MY_API_KEY"
+# cache_ttl_1h = true          # opt-in 1h prompt cache TTL on Anthropic
 
 [roles.coordinator]
-provider = "gateway"
+provider = "openai"
 model = "your-frontier-model"
 effort = "high"
+
+[roles.worker]
+provider = "openai"
+model = "your-fast-model"
+effort = "medium"
+
+[roles.system1]
+provider = "openai"
+model = "your-fast-model"
+effort = "low"
+
+# Optional MCP servers (stdio or Streamable-HTTP)
+[mcp_servers.docs]
+url = "https://mcp.example.com/rpc"
 ```
 
 </details>
+
+---
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    TUI["TUI HUD / CLI (evitern-cli)"] --> PREFIX["Frozen Prefix Pipeline & StickyKeyPool"]
-    PREFIX --> TRANSPORT["LlmTransport (HTTP/1.1 Affinity + System-1)"]
-    TRANSPORT --> CODEMODE["QuickJS Codemode Sandbox (tools.* / models.*)"]
-    CODEMODE --> LEDGER["SQLite WAL + BLAKE3 LZ77 CAS (evitern-core)"]
-    LEDGER --> VERIFY["Two-Stage Verifier (Stage A Host Tests -> Stage B Diff Review)"]
+    UI["TUI / CLI / ACP / Daemon (evitern-cli)"] --> ENGINE["SessionEngine + OptChat v2 + Frozen Prefix"]
+    ENGINE --> TRANSPORT["Tri-Provider LlmTransport (OpenAI / Anthropic / Gemini)"]
+    TRANSPORT --> TOOLS["9+1 Native Wire Tools + QuickJS CodeMode + LSP + Sandbox"]
+    TOOLS --> LEDGER["SQLite WAL + BLAKE3 CAS + recall_history (evitern-core)"]
+    LEDGER --> VERIFY["Polyglot Two-Stage Verifier (Stage A Tests -> Stage B Invariant Review)"]
 ```
 
 ### Workspace Crates
 
 | Crate | Path | Responsibility |
 | --- | --- | --- |
-| `evitern-core` | [`crates/evitern-core`](crates/evitern-core) | SQLite WAL ledger, LZ77/RLE BLAKE3 CAS, KV-cache invariance, OptChat sawtooth tree, MCP BM25 registry, secret scrubber, config and prompt contracts |
-| `evitern-runtime` | [`crates/evitern-runtime`](crates/evitern-runtime) | QuickJS `codemode` sandbox, direct `hyper-rustls` HTTP/1.1 keep-alive & System-1 transport, two-stage verifier, OS process-group isolation, anti-leak eval harness |
-| `evitern-cli` | [`crates/evitern-cli`](crates/evitern-cli) | `evitern` binary, interactive setup wizard, dirty-skip Ratatui HUD, live protocol probes, and OS chaos harnesses |
+| `evitern-core` | [`crates/evitern-core`](crates/evitern-core) | SQLite WAL ledger, BLAKE3 CAS & baseline tombstones, `OptChat v2` shadow sawtooth FSM, KV-cache invariance & `EpochCoordinator`, MCP BM25 registry, `SecretScrubber`, `toml` config, reasoning & prompt contracts |
+| `evitern-runtime` | [`crates/evitern-runtime`](crates/evitern-runtime) | Unified `SessionEngine`, native parallel wire tools (`tools.rs`), atomic `tx_patch` v2 (`patch_tx.rs`), lazy QuickJS `codemode`, polyglot `LspMux` & `repo_map`, tri-provider `LlmTransport`, `branch_and_fold` subagents (`swarm_exec.rs`), OS sandbox (`sandbox.rs`, `process.rs`), stdio/HTTP MCP client, polyglot two-stage verifier |
+| `evitern-cli` | [`crates/evitern-cli`](crates/evitern-cli) | `evitern` binary, 1-key setup wizard, dirty-skip Ratatui TUI HUD, headless `run`/`solve`, detachable `daemon`/`attach`, full-duplex stdio ACP server (`acp.rs`), OS chaos test suite |
 
 ### Key Engineering Mechanisms
 
-- **Frozen Prefix & Swarm Stability (`kv_cache.rs`, `optchat.rs`, `mcp.rs`, `transport.rs`):** Serializes prompts strictly as `[tools][system][frozen_memory_view][sealed_optchat_blocks][raw_followup]` verified by `PrefixInvarianceGuard` and `IncrementalPrefixHasher` (`119 ns`, `0` allocs). Mid-window memory updates, MCP tool/skill additions, role changes, and `/ste` toggles append trailing user notices and fold into `[system]` only at lockstep compaction boundaries. `KvSpillDetector`, closed-loop `AdaptiveSwarmThrottle::next_wave`, `KvKeepAliveScheduler`, and single-socket HTTP/1.1 per-session affinity (`affinity_clients` LRU) maintain ~99% warm cache hits across turns, idle gaps, and worker fanouts.
-- **Crash-Durable Ledger (`ledger.rs`):** Unifies step transitions, `safe` vs. `unsafe` tool-effect replay guards (transitioning in-flight unsafe effects to non-replayable `uncertain` on crash), `PRAGMA data_version` cross-process CAS coherency, fail-closed `write_paths` allowlists, `ConflictPolicy::Refuse` branch commits, and an append-only `<= 500`-token `working_ledger`.
-- **Sandboxed QuickJS `codemode` & Native System-1 (`codemode.rs`):** Exposes one fixed `codemode` tool schema with IIFE-locked, `Object.freeze`'d `tools.*` (`read_file`, `read_files_batch`, `write_file`, `run_cmd`, `search_tools`, `compact_now`, `zoom`) and deadline-aware semaphore-bounded System-1 triage (`models.classify`, `models.extract`, native `ProtocolFormat::SystemOne` `decide`). Every host binding returns `{ ok: true, data } | { ok: false, error }` without throwing.
-- **Built-In ~80% ASD-STE100 Contract & Opt-In `/ste` (`prompt.rs`):** Ships a 238-word (`~366`-token) model-agnostic `[system]` contract. Internal machine-to-machine handoffs use compact ~80% ASD-STE100; user-facing replies remain natural prose unless you opt in via `output_style = "ste80"`, `--output-style ste80`, or `/ste on`.
-- **Two-Stage Verifier (`verifier.rs`):** Stage A runs host compilation and tests deterministically (`$0.00`) and hashes the workspace (including untracked non-ASCII files via `git -c core.quotePath=false status --porcelain -uall -z`) for TOCTOU drift detection. Stage B runs a clean-context diff review over SQLite and `git diff` state only after Stage A exits `0`.
+- **Frozen Prefix & Tri-Provider KV Parity (`kv_cache.rs`, `transport.rs`, `thinking.rs`):** Serializes prompts as `[tools][system][frozen_memory_view][conversation_tail]` under `PrefixInvarianceGuard` and `IncrementalPrefixHasher` (`119 ns`, `0` allocs). Preserves `thinking`/`redacted_thinking` blocks across prior Anthropic turns (4-slot `cache_control`, opt-in `ttl: "1h"`, adaptive thinking, matching keep-alive payloads), round-trips OpenAI `/v1/responses` `encrypted_content` with flat tool schemas, and round-trips Native Gemini `cachedContent` + `thoughtSignature`.
+- **OptChat v2 Endless Session (`optchat.rs`, `session_engine.rs`, `tui.rs`):** Distills older turns in the background at `70%` context (`ShadowCompactionFsm`) via `resolve_scout_binding` (`system1 -> worker -> coordinator`) without mutating the hot KV prefix. Swaps in `0 ms` at `85%` or `/compact` while preserving concurrent tail turns, falls back to Tier-1 zero-LLM deterministic folding (`fold_stale_tool_messages`) when needed, and exposes read-only `recall_history` for secret-scrubbed SQLite transcript zoom.
+- **Polyglot Editing, LSP Deltas, and `CodeMode` (`patch_tx.rs`, `tools.rs`, `codemode.rs`, `lsp_client.rs`):** Atomic multi-file `tx_patch` v2 handles `create|modify|delete|rename`, CRLF preservation, minimum-common-indent rebasing, bottom-to-top hunk splicing, `scope::name` symbol selectors, and net-new LSP 3.17 diagnostic deltas (`rust-analyzer`, `gopls`, `basedpyright`/`pyright`, `vtsls`/`typescript-language-server`, `clangd`, `jdtls`). `codemode` runs behind lazy `OnceLock` QuickJS workers sharing the same Rust `HostCtx` primitives.
+- **Crash-Durable Ledger & Safe-by-Default Sandbox (`ledger.rs`, `sandbox.rs`, `process.rs`):** Single-commit SQLite WAL with `Safe` vs. `Unsafe -> Uncertain` replay guards, BLAKE3 CAS commits + baseline tombstones (`Ctrl-Z` greenfield undo), `ApprovalMode::WorkspaceWrite` default, credential-store read denies, destructive/network command escalation checks, Linux Landlock user-toolchain allowlists + seccomp BPF, macOS Seatbelt profiles, and Windows Job Objects.
+
+---
 
 ## CLI and TUI Reference
 
@@ -160,98 +192,132 @@ flowchart LR
 
 | Command | Alias | Purpose |
 | --- | --- | --- |
-| `evitern init` | `setup` | Configure providers, role bindings, and System-1 interactively or via `--non-interactive` |
+| `evitern init` | `setup` | Configure providers (1-key presets), role bindings, and optional verification |
 | `evitern roles [--guide]` | | Inspect active role bindings or print the asymmetric 90/10 routing guide |
-| `evitern tui [--db PATH]` | | Launch the dirty-skip Ratatui HUD (`29 ns` idle frame) |
-| `evitern codemode --code JS` | | Execute a sandboxed QuickJS script against a confined workspace |
-| `evitern verify --repo DIR --test-cmd CMD` | | Run Stage-A host tests + TOCTOU hash and optional Stage-B diff review |
-| `evitern probe --base-url URL ...` | | Run live protocol and KV-cache prefix-reuse probes |
-| `evitern chaos <sigkill\|deadline\|window-freeze>` | | Run real OS crash, process-tree teardown, and prefix-freeze chaos suites |
+| `evitern tui [--db PATH] [--resume <ID\|latest>] [--attach <ID>] [--repo DIR] [--no-sandbox]` | | Launch the interactive dirty-skip Ratatui HUD (`29 ns` idle frame) |
+| `evitern run <PROMPT\|->` | `solve` | Run a headless session (`--repo`, `--resume <ID\|latest>`, `--max-turns`, `--timeout-s`, `--test-cmd`, `--stage-b`, `--hermetic`, `--no-sandbox`, `--trace-jsonl`, `--json`) |
+| `evitern codemode --code <SCRIPT> [--workspace DIR] [--db PATH]` | | Execute a sandboxed QuickJS script against a confined workspace |
+| `evitern verify --test-cmd <CMD> [--repo DIR] [--stage-b]` | | Run polyglot Stage-A host tests + TOCTOU hash and optional Stage-B invariant review |
+| `evitern sessions [--db PATH] [--limit N]` | | List recorded durable sessions and their phase/epoch |
+| `evitern audit <verify\|gc> [--db PATH]` | | Verify SQLite ledger integrity or run CAS GC + zero-byte WAL truncation |
+| `evitern bundle <SESSION_ID> --out <PATH>` | | Export a secret-scrubbed flight-recorder bundle for a session |
+| `evitern daemon [--repo DIR] [--status \| --stop]` | | Run or control the local detachable background daemon supervisor |
+| `evitern attach <SESSION_ID> [--repo DIR] [--since-seq N]` | | Attach to a detached daemon session event stream |
+| `evitern serve --acp [--repo DIR] [--db PATH]` | | Run the full-duplex stdio Agent Client Protocol (ACP) server for IDEs |
 
-### TUI Slash Commands
+### TUI Slash Commands & Keybindings
 
 | Slash Command | Action |
 | --- | --- |
+| `/mode [workspace-write\|auto\|confirm\|plan]` | Show or switch tool approval mode (defaults to `workspace-write`; `plan` allows all read-only tools) |
+| `/model <id>` / `/effort <low\|medium\|high>` | Switch active model or reasoning effort without mutating live KV prefixes |
+| `/resume [id\|latest]` / `/fork <cas_id>` | Resume a durable SQLite session or fork at an exact CAS commit with sliced transcript replay |
+| `/compact` | Trigger `0 ms` OptChat v2 atomic shadow swap (or Tier-1 folding / epoch rollover) |
+| `/rewind [--force] [id]` | List CAS checkpoints or rewind workspace files to a recorded CAS commit (`Ctrl-Z` undoes latest commit) |
+| `/cache [diff]` | Show KV-cache hit/efficiency/economics telemetry or inspect prefix drift & spill diagnostics |
+| `/mcp [list\|reload]` | List configured MCP servers or reload deferred `tool_search` index with zero cache wipe |
+| `/verify <cmd>` | Run Stage-A verification against the current workspace |
 | `/roles` | Show configured coordinator, reviewer, worker, and System-1 bindings |
 | `/ste [on\|off]` | Toggle user-facing ~80% ASD-STE100 prose without breaking the active KV prefix |
-| `/dream` | Queue a background memory consolidation pass for the next compaction boundary |
-| `/memory` | Inspect frozen memory view and pending mid-window updates |
-| `/compact` | Trigger an atomic OptChat compaction and lockstep epoch swap |
-| `/think` | Toggle ANSI-sanitized reasoning trace display in the HUD |
-| `/quit` | Persist state cleanly and exit the TUI |
+| `/dream` / `/memory [note]` | Queue background memory consolidation or inspect/append frozen memory notes |
+| `/pin <id> <rule>` / `/unpin <id>` | Pin or remove immutable rules retained across compactions |
+| `/think` | Cycle ANSI-sanitized reasoning trace display (`Collapsed` / `Summary` / `Expanded`) |
+| `/clear` / `/help` / `/quit` / `/exit` | Clear log view, toggle keybinding overlay, or persist state and exit |
 
-## Live Multi-Model Benchmarks
+**Interactive Ergonomics:** `Ctrl-Z` atomic CAS undo (including commit-#1 greenfield file deletion), `Tab` completion, `@file` / `@symbol` context auto-attachment, mouse-wheel scrolling, and mid-turn steering (`Enter` while streaming).
 
-All live benchmarks issue real HTTPS requests over real `aevitern` Rust source files with deterministic exact-symbol grading (zero synthetic stubs).
+---
+
+## Benchmarks and Live Verification
+
+### 1. `v1.0.0` Live Polyglot, Hidden-Oracle & Endless-Session Verification (`subq-savant-1.4`)
+
+Run on the compiled `v1.0.0` Windows release binary (`target/release/evitern.exe`, `10.96 ms` median `--version`, `50.12 ms` TTFI) over `native-tokio` TLS against `https://api.subq.ai/v1`:
+
+- **Unseen 4-Language Smoke Suite (Rust, Python, JS/Node, Go):** **`4/4` PASS** in `1m 45s` (`21.2 s–28.2 s`/task), with all agent-authored unit tests preserved on disk.
+- **Hard Multi-File & Chained `--resume latest` Polyglot Suite:** **`4/4` PASS** in `5m 10s` (`0` disk redactions, `0` `.env` leaks, `0` QuickJS errors):
+  - `rust_refactor` (`112.0 s`): 4-file Rust crate refactor (`tx_patch` create `src/optimizer.rs`, CRLF replace `src/legacy_eval.rs -> src/eval.rs`, 40-char underscore identifier intact, `cargo test` PASS).
+  - `python_pkg` (`58.2 s`): 5-file Python package with decorators, nested f-strings, decoy `.env` (`env_leaked = false`), 2 interacting cross-file bugs, `python -m unittest -v` PASS.
+  - `node_esm` (`55.4 s`): 4-file Node ESM microservice with regex and nested template literals, sliding-window rate limiter fix, `node --test` PASS.
+  - `go_endless_resume` (`78.3 s`): Multi-package Go repo + 35 KB spec across 2 chained turns via `--resume latest`, `go test -v ./...` PASS.
+- **Heavy 12-File Rust 3-Phase `--resume latest` Hidden-Oracle Run (`--hermetic`):** **`8/8` PASS** (`21` turns, `115.05 s`, `50.12 ms` TTFI, `0` tool errors, `0` disk redactions, `0` `.env` leaks, `82.72%` warm KV hit peaking at `99.11%`, `63.97%–70.70%` counterfactual KV savings, `$0.00` actual spend).
+
+### 2. `v1.0.0` Live 4M-Context Streaming Scaling Ladder (`100K` to `3.7M` + `4.3M` Ceiling)
+
+Chunk-salted live streaming turns (`stream: true`, `T0 cached_tokens = 0` verified on every tier) against `https://api.subq.ai/v1` (`subq-savant-1.4`) with `65 s` rate-limit cooldowns at `2.0M` and `3.7M`:
+
+| Tier | Actual Prompt Tokens | T0 Cold Cached | Warm KV Hit % | Cold -> Warm TTFT (ms) | TTFT Speedup | Unbuffered Decode TPS | Spills | Counterfactual KV Savings |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `100K` | `99,567` | `0` | `99.83%` | `6,574.56 -> 3,568.41` | `1.84x` | `234.1–553.8` | `0` | `66.88%–68.48%` |
+| `250K` | `249,455` | `0` | `99.95%` | `6,717.13 -> 3,507.06` | `1.92x` | `1,026.5` | `0` | `67.22%–68.76%` |
+| `500K` | `495,592` | `0` | `99.97%` | `13,078.82 -> 9,121.94` | `1.43x` | `95.4` | `0` | `67.35%–68.87%` |
+| `1.0M` | `894,776` | `0` | `99.98%` | `28,842.28 -> 6,484.20` | `4.45x` | `91.7` | `0` | `67.43%–68.94%` |
+| `2.0M` | `1,998,639` | `0` | `99.99%` | `49,199.59 -> 11,313.37` | `4.35x` | *(single-chunk SSE)* | `0` | `67.47%–68.97%` |
+| `3.7M` | `3,699,810` | `0` | **`100.00%`** | `94,227.52 -> 21,136.15` | **`4.46x`** | **`443.5`** (`474.2` / `412.8`) | `0` | **`67.48%–68.99%`** |
+| `4.3M` ceiling | `~4,310,000` | `HTTP 400` | n/a | `12,817.80` (reject) | n/a | n/a | n/a | `context_length_exceeded` (`4,194,304` window) |
+
+### 3. `v1.0.0` Hermetic Pure-Go Multi-SWE-bench Audit (`N=12`, Zero-Cheating)
+
+Evaluated across the 12 pure-Go `ByteDance-Seed/Multi-SWE-bench` tasks (`grpc/grpc-go`, `zeromicro/go-zero`, `cli/cli`) under `--hermetic`, `GOPROXY=off`, scrubbed prompts, independent hidden-oracle grading, and `.bundle` forensic audits:
+
+- **Forensic Hygiene:** **`12/12` PASS** (`0` unblocked outbound egress, `0` secret leaks, `12/12` valid `.bundle` audit chains).
+- **KV Cache & Cost (`6,959,074` prompt tokens, `235` turns):** **`88.72%`** overall KV, **`89.19%`** mean warm KV, **`97.23%`** `B = 128` KV, **`67.89%–75.84%`** counterfactual KV savings (`$0.00` actual spend).
+- **Oracle Solve Rate:** **`1/6` Partition-A / `1/12` Pooled** (`cli__cli-9938` PASS in `8` turns / `94.25 s` with `1/1` F2P and `38/38` P2P). Compared to `v0.9.0`'s archived `4/6` Partition-A solo run, `v1.0.0` intentionally removed SWE-specific file pre-loaders (anti-benchmaxxing), and `subq-savant-1.4` spent 6–10 turns per task probing `GOMODCACHE` and `.git` history against `--hermetic` `EGRESS_BLOCKED` guards, leaving `7/12` tasks with empty patches at `MaxTurns (24)` or `DeadlineReached`.
+
+### 4. Audited `v0.6.0` Ultra-Long Context KV-Cache Study (Up to `3.76M` Live Tokens)
+
+Run over `26m 28s` (`1,588.32 s`) with chunk-level per-run nonce salting (`cached_tokens = 0` on `10/10` Turn-0 calls) and an append-only per-turn SHA-256 wire trace ([`live_subq_4m_full_bench.json`](results/v060/live_subq_4m_full_bench.json)). Independently certified `LEGIT / VERIFIED` by Gemini 4 Carbon High (`0.00` recomputation drift, `47/47` unique `text_sha256` digests).
 
 <p align="center">
-  <img src="figures/v040_cost_wire_hillclimb.png" alt="Three-way cost-per-success and wire-bytes hillclimb comparison" width="49%" />
-  <img src="figures/v040_kv_turn_trajectory.png" alt="16-turn warm KV-cache hit trajectory across four live models" width="49%" />
+  <img src="figures/v060_phase1_20turn_trajectory.png" alt="Phase 1 20-turn chunk-salted full-repo stress session (6.30M tokens, 99.48% warm KV hit, 100.0% B=128 prefill efficiency, 0 spills)" width="49%" />
+  <img src="figures/v060_phase3_ultralong_scaling.png" alt="Phase 3 progressive ultra-long context scaling ladder up to 3.76M live tokens (99.61%-99.99% warm KV hit, 5.50x TTFT speedup, 0 spills)" width="49%" />
 </p>
 
-### 1. Three-Way End-to-End Cost-Per-Success Hillclimb
-
-Measured over an 8-task coding-audit workload on 6 real `aevitern` Rust files ([`results/v040/final/live_cost_per_success.json`](results/v040/final/live_cost_per_success.json)):
-
-| Strategy | Pass Rate | Cost / Success | Wire Bytes / Success | p95 Wall | Savings vs. Naive |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Naive Frontier Uncached (`muse-ember-1.1`) | 6/8 | `$0.027082` | `207.6 KB` | `4,789 ms` | baseline |
-| Frozen-KV Frontier (`v0.3.0`, `muse-ember-1.1`) | **8/8** | `$0.006906` | `162.3 KB` | `5,009 ms` | `-74.5%` $/pass |
-| **Hillclimbed Full Stack (`v0.4.0`: `jev-1.14` + `deepseek-v4.1-flash` + `muse-ember-1.1`)** | **8/8** | **`$0.003494`** | **`77.6 KB`** | **`3,362 ms`** | **`-87.10%` $/pass / `-62.60%` wire** |
-
-### 2. Five-Model Heavy Live Gauntlet
-
-Compiled-Rust end-to-end gauntlet (`~5.1M` live prompt tokens over 8 real Rust files, `180,773 B` / `~50K-56K` tokens) including a mid-session `32 s` idle + `send_kv_keepalive` check ([`results/v040/final/live_heavy_5model_gauntlet.json`](results/v040/final/live_heavy_5model_gauntlet.json)):
-
-| Model | Phase 2 (16-Turn Frozen KV) | Warm KV Hit | GCD Page | Spills | Post-Idle T9 Hit | Cost vs. Cold | Phase 3 (5-Worker Swarm) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `jev-1.14` (System 1) | 16/16 file + 16/16 diff triage (p50 `432 ms`) | n/a | n/a | n/a | n/a | n/a | 24-item `classify` `669 ms` |
-| `deepseek-v4.1-flash` | **16/16** | **99.73%** | `128` | **0** | **99.73%** | **-83.88%** | **5/5** (`79.83%` avg, 1 spill) |
-| `glm-5.3-flash` | **16/16** | **98.81%** | `32` | **0** | **98.28%** | **-83.12%** | **5/5** (`79.67%` avg, 1 spill) |
-| `subq-savant-1.4-free` | **16/16** | **99.65%** | `128` | **0** | **99.63%** | **-83.56%** | **5/5** (**99.79%** avg, **0** spills) |
-| `muse-ember-1.1` | **16/16** | **99.72%** | `128` | **0** | **99.81%** | **-83.26%** | **5/5** (**99.68%** avg, **0** spills) |
+- **Phase 1 (20-Turn Full-Repo Stress, `28` Repository Files):** **`6,302,277`** cumulative prompt tokens (`45 s` idle pause): **`99.48%`** raw warm KV hit (`99.61%` post-pause), **`100.00%`** `B = 128` prefill efficiency, **`0` spills**, **`0` prefix drift**.
+- **Phase 3 (Progressive Scaling Ladder up to `3,758,740` Live Tokens):** **`99.61%–99.99%`** warm KV hit, **`100.0%`** `B = 128` efficiency, **`0` spills**, **`5.50x` TTFT speedup** (`98.81 s -> 17.95 s` at `3.76M` tokens), and `context_length_exceeded` handling at the `4,194,304` ceiling.
 
 <details>
-<summary><strong>Offline Hot-Path Microbenchmarks (Linux x64 WSL2, <code>v0.4.0</code> vs. <code>v0.1.0</code>)</strong></summary>
+<summary><strong>Archived <code>v0.4.0</code> Multi-Model Gauntlet, Cost Hillclimb & Hot-Path Microbenchmarks</strong></summary>
 
-Measured via `cargo run --release --example hotpath_bench` ([`results/v040/linux_wsl2/hotpath_linux_wsl2.json`](results/v040/linux_wsl2/hotpath_linux_wsl2.json)):
-
-| Hot Path | v0.1.0 | v0.4.0 (Linux x64) | Improvement |
-| --- | ---: | ---: | ---: |
-| `prefix_sha256_16k_incremental_buf` | `86.7 µs` (`47.2 KB`) | **`119 ns` (`0` allocs, `0 B`)** | **728.6x faster** |
-| `mcp_bm25_search_refs_into_256` | `1,272.3 µs` (`11,069` allocs) | **`2.78 µs` (`0` allocs, `0 B`)** | **458x faster** |
-| `optchat_push_200_msgs` | `4,115.7 µs` (`37,966` allocs) | **`22.65 µs` (`6` allocs)** | **181.7x faster / 6,328x fewer allocs** |
-| `scrubber_clean_64k_cow` | `430.9 µs` (`1,413` allocs) | **`92.64 µs` (`0` allocs, `0 B`)** | **4.65x faster** |
-| `sse_frame_1000_events` | `148.4 µs` (`3,002` allocs, `100 KB`) | **`52.11 µs` (`2` allocs, `62 B`)** | **2.85x faster / 1,613x less heap** |
-| `tui_hud_dirty_skip_120x40` | `196.1 µs` (full layout) | **`29 ns` (`0` allocs, `0 B`)** | **6,763x faster idle frame** |
-| Deferred MCP schema bandwidth | `60,965 B` (256 tools inline) | **`234 B`** | **-99.62% wire bytes** |
+- **Three-Way Cost-Per-Success Hillclimb ([`live_cost_per_success.json`](results/v040/final/live_cost_per_success.json)):** `8/8` pass at `$0.003494`/success and `75.8 KiB`/success (`-49.41%` vs. frozen-KV `v0.3.0`, `-87.10%` vs. naive uncached frontier).
+- **Five-Model Heavy Gauntlet ([`live_heavy_5model_gauntlet.json`](results/v040/final/live_heavy_5model_gauntlet.json)):** `~5.1M` live prompt tokens across `jev-1.14`, `deepseek-v4.1-flash`, `glm-5.3-flash`, `subq-savant-1.4-free`, and `muse-ember-1.1`: `16/16` deterministic accuracy, `98.81%–99.73%` warm KV hit, `0` spills.
+- **Hot-Path Microbenchmarks (Linux x64 WSL2, [`hotpath_linux_wsl2.json`](results/v040/linux_wsl2/hotpath_linux_wsl2.json)):** `prefix_sha256_16k_incremental_buf` **`119 ns`** (`0` allocs, `728.6x` vs. v0.1.0), `mcp_bm25_search_refs_into_256` **`2.78 µs`** (`0` allocs, `458x`), `scrubber_clean_64k_cow` **`92.64 µs`** (`0` allocs, `4.65x`), `sse_frame_1000_events` **`52.11 µs`** (`2` allocs, `1,613x` less heap), `tui_hud_dirty_skip_120x40` **`29 ns`** (`0` allocs), deferred MCP schema **`234 B`** (`-99.62%` wire bytes).
 
 </details>
 
-## Verification and Security
+---
 
-| Gate / Audit | Verified Outcome | Reference |
+## Verification, Formal Proofs and Security
+
+| Gate / Audit | Verified Outcome (`v1.0.0`) | Reference |
 | --- | --- | --- |
-| Static & LoC Judge | `6,711` prod LoC (`<= 8,500`), `0` clippy warnings, `0` double locks, `0` hardcoded defaults | [`scripts/static_judge.py`](scripts/static_judge.py) |
-| Dual-Platform Test Suites | **117/117** Windows MSVC + **118/118** Linux x64 WSL2 tests (`>200,000` seeded property cases) | [`crates/`](crates/) |
-| TLA+ / TLC Formal Proof | **13/13** specs / **19** runs (`343,430` generated / `98,895` distinct states, **`0` violations**) | [`results/v040/final/tlc_final.json`](results/v040/final/tlc_final.json) |
-| Dual-Platform OS Chaos | **3/3** passed on Windows MSVC (`394 ms` teardown, `0` orphans) & Linux WSL2 (`84 ms`, `0` orphans) | [`crates/evitern-cli/src/chaos.rs`](crates/evitern-cli/src/chaos.rs) |
-| 6-Layer Security & RustSec Audit | **26/26** audit findings closed (`SEC-01`..`SEC-26`), `RUSTSEC-2026-0459` patched (`rusqlite 0.41.1` / SQLite `3.54.1`), **38** pre-release bugs fixed | [`docs/security-audit-v040.md`](docs/security-audit-v040.md) |
+| Static & Anti-Benchmaxxing Judge | **`26,609`** prod LoC (`<= 27,000`), `0` clippy warnings (default & minimal), `0` double locks, `0` hardcoded defaults, `0` `benchmax_hits` | [`scripts/static_judge.py`](scripts/static_judge.py) |
+| Dual-Platform Test Suites | **`233/233`** Windows MSVC + **`235/235`** Linux x64 WSL2 (`0` failures) | [`crates/`](crates/) |
+| Release Footprint & Latency | **`4.89 MiB`** (`5,128,704 B`) Win / **`4.85 MiB`** (`5,087,024 B`) Linux (`4.29 / 4.65 MiB` minimal); **`10.96 ms`** Win / **`1.31 ms`** Linux `--version` cold-start; **`50.12 ms`** TTFI; **`<= 25 ms`** 5,000-file `run_cmd` overhead | [`Cargo.toml`](Cargo.toml) |
+| TLA+ / TLC Formal Proof | **`15` specs / `20/20` TLC runs** (`335,499` generated / `94,923` distinct states, **`0` violations**), including `OptChatShadowSawtooth`, `AtomicTxPatchLifecycle`, `SessionEngineLockstep`, and `PrefixSafeFoldingAndThinking` | [`specs/tla/tlc-results.json`](specs/tla/tlc-results.json) |
+| OS Chaos & Security Hardening | **`5/5`** OS chaos tests (`0` orphan processes), **`26/26`** security audit findings closed (`SEC-01`..`SEC-26`), `RUSTSEC-2026-0459` patched (`rusqlite 0.41.1` / SQLite `3.54.1`), `WorkspaceWrite` default + credential denies | [`crates/evitern-cli/tests/chaos_suite.rs`](crates/evitern-cli/tests/chaos_suite.rs), [`docs/security-audit-v040.md`](docs/security-audit-v040.md) |
 
 Run the full local verification suite:
 
 ```sh
 cargo fmt --all -- --check
 cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+cargo clippy --locked --offline -p evitern-cli --no-default-features --all-targets -- -D warnings
 cargo test --locked --offline --workspace
 python3 scripts/static_judge.py
 ```
 
-## Research Paper and Documentation
+---
 
+## Research Papers and Documentation
+
+- **v1.0.0 Architecture & Cross-Version Comparative Research Paper:** [Markdown Edition (`docs/aevitern-v100-architecture-research-paper.md`)](docs/aevitern-v100-architecture-research-paper.md)
+- **v0.6.0 Ultra-Long Context KV-Cache Research Paper (`LEGIT / VERIFIED` by Gemini 4 Carbon High):**
+  - [Markdown Edition (`docs/aevitern-v060-kv-cache-research-paper.md`)](docs/aevitern-v060-kv-cache-research-paper.md)
+  - [PDF Edition (`docs/aevitern-v060-kv-cache-research-paper.pdf`)](docs/aevitern-v060-kv-cache-research-paper.pdf) ([Typst source](docs/aevitern-v060-kv-cache-research-paper.typ))
 - [v0.4.0 KV-Cache Architecture & Empirical Research Paper (PDF)](docs/aevitern-v040-kv-cache-research-paper.pdf) ([Typst source](docs/aevitern-v040-kv-cache-research-paper.typ))
 - [v0.4.0 Full-Stack Security Audit](docs/security-audit-v040.md)
-- [Architecture & KV-Cache Crossover Paper (v0.1.0-v0.2.0)](docs/aevitern-architecture-and-kv-crossover-paper.md)
+- [Architecture & KV-Cache Crossover Paper (v0.1.0–v0.2.0)](docs/aevitern-architecture-and-kv-crossover-paper.md)
 - [ADR-001: Primary-Source Conflict Resolution](docs/ADR-001-reconciliation.md)
 - [Asymmetric 90/10 Role Routing Guide](docs/asymmetric-role-routing.md)
 - [20-Invariant Formal Audit & Counterexample Ledger](docs/invariant-ledger.md)

@@ -1,0 +1,49 @@
+diff --git a/api/queries_pr.go b/api/queries_pr.go
+index 5c66430..a53744e 100644
+--- a/api/queries_pr.go
++++ b/api/queries_pr.go
+@@ -33,6 +33,7 @@ type PullRequest struct {
+ 	Closed              bool
+ 	URL                 string
+ 	BaseRefName         string
++	BaseRefOid          string
+ 	HeadRefName         string
+ 	HeadRefOid          string
+ 	Body                string
+diff --git a/api/query_builder.go b/api/query_builder.go
+index b12131d..702540c 100644
+--- a/api/query_builder.go
++++ b/api/query_builder.go
+@@ -285,6 +285,7 @@ var PullRequestFields = append(sharedIssuePRFields,
+ 	"additions",
+ 	"autoMergeRequest",
+ 	"baseRefName",
++	"baseRefOid",
+ 	"changedFiles",
+ 	"commits",
+ 	"deletions",
+diff --git a/pkg/cmd/pr/view/view.go b/pkg/cmd/pr/view/view.go
+index ab9b0b4..96583ce 100644
+--- a/pkg/cmd/pr/view/view.go
++++ b/pkg/cmd/pr/view/view.go
+@@ -80,7 +80,7 @@ func NewCmdView(f *cmdutil.Factory, runF func(*ViewOptions) error) *cobra.Comman
+ var defaultFields = []string{
+ 	"url", "number", "title", "state", "body", "author", "autoMergeRequest",
+ 	"isDraft", "maintainerCanModify", "mergeable", "additions", "deletions", "commitsCount",
+-	"baseRefName", "headRefName", "headRepositoryOwner", "headRepository", "isCrossRepository",
++	"baseRefName", "baseRefOid", "headRefName", "headRepositoryOwner", "headRepository", "isCrossRepository",
+ 	"reviewRequests", "reviews", "assignees", "labels", "projectCards", "milestone",
+ 	"comments", "reactionGroups", "createdAt", "statusCheckRollup",
+ }
+diff --git a/pkg/cmd/pr/view/view_test.go b/pkg/cmd/pr/view/view_test.go
+index e2d0272..63d68dc 100644
+--- a/pkg/cmd/pr/view/view_test.go
++++ b/pkg/cmd/pr/view/view_test.go
+@@ -32,6 +32,7 @@ func TestJSONFields(t *testing.T) {
+ 		"author",
+ 		"autoMergeRequest",
+ 		"baseRefName",
++		"baseRefOid",
+ 		"body",
+ 		"changedFiles",
+ 		"closed",

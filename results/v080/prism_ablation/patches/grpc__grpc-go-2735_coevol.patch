@@ -1,0 +1,73 @@
+diff --git a/internal/backoff/backoff.go b/internal/backoff/backoff.go
+index 98c537e..aeba621 100644
+--- a/internal/backoff/backoff.go
++++ b/internal/backoff/backoff.go
+@@ -38,18 +38,27 @@ type Strategy interface {
+ }
+ 
+ const (
+-	// baseDelay is the amount of time to wait before retrying after the first
+-	// failure.
++	// baseDelay is the default amount of time to wait before retrying after
++	// the first failure.
+ 	baseDelay = 1.0 * time.Second
+-	// factor is applied to the backoff after each retry.
++	// factor is the default value applied to the backoff after each retry.
+ 	factor = 1.6
+-	// jitter provides a range to randomize backoff delays.
++	// jitter is the default range used to randomize backoff delays.
+ 	jitter = 0.2
+ )
+ 
+ // Exponential implements exponential backoff algorithm as defined in
+ // https://github.com/grpc/grpc/blob/master/doc/connection-backoff.md.
+ type Exponential struct {
++	// BaseDelay is the amount of time to wait before retrying after the first
++	// failure.  The zero value means the default of 1s.
++	BaseDelay time.Duration
++	// Multiplier is applied to the backoff after each retry.  The zero value
++	// means the default of 1.6.
++	Multiplier float64
++	// Jitter provides a range to randomize backoff delays.  The zero value
++	// means the default of 0.2.
++	Jitter float64
+ 	// MaxDelay is the upper bound of backoff delay.
+ 	MaxDelay time.Duration
+ }
+@@ -57,12 +66,24 @@ type Exponential struct {
+ // Backoff returns the amount of time to wait before the next retry given the
+ // number of retries.
+ func (bc Exponential) Backoff(retries int) time.Duration {
++	base := bc.BaseDelay
++	if base == 0 {
++		base = baseDelay
++	}
++	mult := bc.Multiplier
++	if mult == 0 {
++		mult = factor
++	}
++	jit := bc.Jitter
++	if jit == 0 {
++		jit = jitter
++	}
+ 	if retries == 0 {
+-		return baseDelay
++		return base
+ 	}
+-	backoff, max := float64(baseDelay), float64(bc.MaxDelay)
++	backoff, max := float64(base), float64(bc.MaxDelay)
+ 	for backoff < max && retries > 0 {
+-		backoff *= factor
++		backoff *= mult
+ 		retries--
+ 	}
+ 	if backoff > max {
+@@ -70,7 +91,7 @@ func (bc Exponential) Backoff(retries int) time.Duration {
+ 	}
+ 	// Randomize backoff delays so that if a cluster of requests start at
+ 	// the same time, they won't operate in lockstep.
+-	backoff *= 1 + jitter*(grpcrand.Float64()*2-1)
++	backoff *= 1 + jit*(grpcrand.Float64()*2-1)
+ 	if backoff < 0 {
+ 		return 0
+ 	}

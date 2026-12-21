@@ -1,0 +1,196 @@
+{
+  "verification": "tier_a_final",
+  "status": "PASS",
+  "blockers": [],
+  "blockers_resolved_during_verification": [
+    {
+      "gate": "linux_wsl2_clippy",
+      "file": "crates/evitern-runtime/tests/runtime_property_suite.rs:2722:5",
+      "resolution": "Collapsed nested if-let; Linux WSL2 clippy --all-targets -D warnings now PASS with 0 warnings"
+    },
+    {
+      "gate": "live_s_a_stack_bench",
+      "scenario": "Scenario 1",
+      "resolution": "Inserted (\"x-opencode-session\", session_id) into cfg.headers; benchmark now exits 0 and writes results/v050/live_s_a_stack_bench.json"
+    }
+  ],
+  "baseline_file": "results/v050/s1_s11_verification.json",
+  "windows_msvc": {
+    "fmt_check": "PASS",
+    "clippy_all_targets_deny_warnings": "PASS",
+    "tests_passed": 178,
+    "tests_failed": 0,
+    "tests_baseline_s1_s11": 165,
+    "tests_delta_vs_s1_s11": 13,
+    "tests_baseline_pre_s1": 144,
+    "tests_delta_vs_pre_s1": 34,
+    "test_breakdown": {
+      "evitern_cli_unit": 5,
+      "evitern_core_unit": 49,
+      "evitern_core_bug_property_suite": 62,
+      "evitern_runtime_unit": 15,
+      "evitern_runtime_property_suite": 47
+    },
+    "binary_path": "target/release/evitern.exe",
+    "file_bytes": 4485632,
+    "baseline_s1_s11_bytes": 4380672,
+    "delta_vs_s1_s11_bytes": 104960,
+    "delta_vs_s1_s11_pct": 2.4,
+    "baseline_pre_s1_bytes": 4283904,
+    "delta_vs_pre_s1_bytes": 201728,
+    "delta_vs_pre_s1_pct": 4.71,
+    "cold_start_ms": {
+      "--version": {
+        "min_ms": 15.245,
+        "median_ms": 16.391,
+        "p95_ms": 20.324,
+        "max_ms": 321.416,
+        "runs": 30,
+        "baseline_s1_s11_median_ms": 14.796
+      },
+      "--help": {
+        "min_ms": 16.041,
+        "median_ms": 17.077,
+        "p95_ms": 29.975,
+        "max_ms": 32.302,
+        "runs": 30,
+        "baseline_s1_s11_median_ms": 14.711
+      },
+      "roles --guide": {
+        "min_ms": 15.694,
+        "median_ms": 16.662,
+        "p95_ms": 20.318,
+        "max_ms": 27.087,
+        "runs": 30,
+        "baseline_s1_s11_median_ms": 14.266
+      }
+    },
+    "hotpath_bench": [
+      { "name": "scrubber_clean_64k", "iters": 50, "median_ns": 99500, "p95_ns": 165900, "allocs_per_op": 1.0, "bytes_per_op": 67200.0 },
+      { "name": "scrubber_clean_64k_cow", "iters": 50, "median_ns": 98300, "p95_ns": 109600, "allocs_per_op": 0.0, "bytes_per_op": 0.0 },
+      { "name": "scrubber_dirty_64k", "iters": 50, "median_ns": 140300, "p95_ns": 202300, "allocs_per_op": 1.0, "bytes_per_op": 67249.0 },
+      { "name": "mcp_bm25_search_256", "iters": 200, "median_ns": 5200, "p95_ns": 5500, "allocs_per_op": 34.0, "bytes_per_op": 2217.0 },
+      { "name": "mcp_bm25_search_refs_256", "iters": 200, "median_ns": 2900, "p95_ns": 4000, "allocs_per_op": 1.0, "bytes_per_op": 128.0 },
+      { "name": "mcp_bm25_search_refs_into_256", "iters": 200, "median_ns": 2800, "p95_ns": 2900, "allocs_per_op": 0.0, "bytes_per_op": 0.0 },
+      { "name": "prefix_sha256_16k", "iters": 500, "median_ns": 16000, "p95_ns": 16700, "allocs_per_op": 1.0, "bytes_per_op": 64.0 },
+      { "name": "prefix_sha256_16k_incremental", "iters": 500, "median_ns": 300, "p95_ns": 300, "allocs_per_op": 1.0, "bytes_per_op": 64.0 },
+      { "name": "prefix_sha256_16k_incremental_buf", "iters": 500, "median_ns": 100, "p95_ns": 200, "allocs_per_op": 0.0, "bytes_per_op": 0.0 },
+      { "name": "optchat_push_200_msgs", "iters": 25, "median_ns": 59100, "p95_ns": 137700, "allocs_per_op": 6.0, "bytes_per_op": 69632.0 },
+      { "name": "ledger_effect_inmem", "iters": 300, "median_ns": 22500, "p95_ns": 37200, "allocs_per_op": 16.0, "bytes_per_op": 922.4733333333334 },
+      { "name": "ledger_effect_disk_full_fsync", "iters": 15, "median_ns": 2161400, "p95_ns": 6741500, "allocs_per_op": 16.0, "bytes_per_op": 924.0666666666667 },
+      { "name": "cas_commit_32x4k_inmem", "iters": 50, "median_ns": 115200, "p95_ns": 153600, "allocs_per_op": 53.0, "bytes_per_op": 13266.0 },
+      { "name": "cas_storage_32x4k_ratio", "iters": 25, "median_ns": 1378600, "p95_ns": 2137500, "allocs_per_op": 136.0, "bytes_per_op": 91695.0 },
+      { "name": "sse_frame_1000_events_baseline_drain", "iters": 25, "median_ns": 71100, "p95_ns": 85200, "allocs_per_op": 2.0, "bytes_per_op": 62.0 },
+      { "name": "ledger_append_transcript_inmem", "iters": 300, "median_ns": 12900, "p95_ns": 17100, "allocs_per_op": 7.0, "bytes_per_op": 418.0 },
+      { "name": "tui_frame_layout_120x40", "iters": 200, "median_ns": 215000, "p95_ns": 295900, "allocs_per_op": 5.0, "bytes_per_op": 436.0 },
+      { "name": "tui_hud_dirty_skip_120x40", "iters": 200, "median_ns": 0, "p95_ns": 100, "allocs_per_op": 0.0, "bytes_per_op": 0.0 },
+      { "name": "cas_storage_real_rust_bytes", "iters": 1, "median_ns": 55263300, "p95_ns": 55263300, "allocs_per_op": 0.0, "bytes_per_op": 274432.0, "detail": { "files_count": 11, "raw_rust_bytes": 265947, "sqlite_db_bytes": 274432, "storage_reduction_pct": -3.19 } },
+      { "name": "bandwidth_deferred_vs_inline_bytes", "iters": 1, "median_ns": 782200, "p95_ns": 782200, "allocs_per_op": 0.0, "bytes_per_op": 234.0, "detail": { "bandwidth_reduction_pct": 99.62, "deferred_tool_search_bytes": 234, "inline_256_bytes": 60965 } }
+    ]
+  },
+  "linux_wsl2": {
+    "kernel": "6.6.87.2-microsoft-standard-WSL2",
+    "clippy_all_targets_deny_warnings": "PASS",
+    "clippy_error": null,
+    "tests_passed": 180,
+    "tests_failed": 0,
+    "tests_baseline_s1_s11": 166,
+    "tests_delta_vs_s1_s11": 14,
+    "a4_linux_sandbox_landlock_and_seccomp_enforcement": "PASS",
+    "test_breakdown": {
+      "evitern_cli_unit": 5,
+      "evitern_core_unit": 49,
+      "evitern_core_bug_property_suite": 62,
+      "evitern_runtime_unit": 15,
+      "evitern_runtime_property_suite": 49
+    },
+    "binary_path": "/home/samael/.cache/evitern-wsl-target/release/evitern",
+    "file_bytes": 4922752,
+    "baseline_s1_s11_bytes": 4799872,
+    "delta_vs_s1_s11_bytes": 122880,
+    "delta_vs_s1_s11_pct": 2.56,
+    "cold_start_ms": {
+      "--version": {
+        "min_ms": 1.069,
+        "median_ms": 1.243,
+        "p95_ms": 1.753,
+        "max_ms": 15.135,
+        "runs": 30,
+        "baseline_s1_s11_median_ms": 1.32
+      },
+      "--help": {
+        "min_ms": 1.085,
+        "median_ms": 1.301,
+        "p95_ms": 1.6,
+        "max_ms": 2.389,
+        "runs": 30,
+        "baseline_s1_s11_median_ms": 1.295
+      }
+    }
+  },
+  "static_judge": {
+    "prod_rust_loc": 6718,
+    "loc_gate_max": 7500,
+    "loc_limit": 8500,
+    "loc_passed": true,
+    "total_non_blank_loc": 8143,
+    "files_counted": 24,
+    "double_lock_risks": 0,
+    "hardcoded_model_or_secret_hits": 0,
+    "rg_oc_sk_matches": 0,
+    "cargo_lock_new_crates": 0
+  },
+  "live_smoke_probe": {
+    "http_status": 200,
+    "session_header_used": "x-opencode-session=ses_tier_a_verify",
+    "probe": "seeded-kv",
+    "model": "subq-savant-1.4-free",
+    "prompt_cache_key": "aevitern-bf4a63b176bf399278d368f8",
+    "raw_warm_kv_hit_pct": 98.93956816149228,
+    "kv_efficiency_pct": 98.93956816149228,
+    "discrete_ceiling_pct": 100.0,
+    "gcd_page_size": null,
+    "gcd_state": "Calibrating",
+    "turns": [
+      { "prompt_tokens": 7803, "cached_tokens": 0, "output_tokens": 32 },
+      { "prompt_tokens": 7819, "cached_tokens": 7680, "output_tokens": 32 },
+      { "prompt_tokens": 7835, "cached_tokens": 7808, "output_tokens": 32 }
+    ]
+  },
+  "live_s_a_stack_bench": {
+    "status": "PASS",
+    "output_file": "results/v050/live_s_a_stack_bench.json",
+    "model": "subq-savant-1.4-free",
+    "scenario_1": {
+      "turns_count": 6,
+      "warm_kv_hit_pct_range": [80.93, 89.23],
+      "repro_gate_passed": false,
+      "stage_a_passed": false,
+      "stage_b_approved": false,
+      "stage_b_wall_ms": 2239,
+      "rewind_continuity_ok": true,
+      "state_transfer_chain_valid": true,
+      "checkpoint_id": 1,
+      "coedit_pairs_recorded": 1,
+      "repo_memory_id": 2
+    },
+    "scenario_2": {
+      "cold_prefill_prompt_tokens": 5551,
+      "branch_0_kv_hit_pct": 98.94,
+      "branch_1_kv_hit_pct": 98.94,
+      "shared_cached_tokens": 5504,
+      "shared_prompt_tokens": 5563,
+      "kxk_pass_grid": [[true, false], [true, true]],
+      "kxk_selected_branch": 1,
+      "kxk_selection_reason": "branch 1: cross_passes=2, own_pass=true, patch_bytes=211"
+    },
+    "scenario_3": {
+      "compact_inspection_bytes": 4215,
+      "turn_2_kv_hit_pct": 89.05,
+      "turn_3_kv_hit_pct": 87.82,
+      "s7_pinned_rules_retained_pct": 100.0,
+      "s7_grounded_mask": [true, false],
+      "s7_dropped_claims": 1
+    }
+  }
+}

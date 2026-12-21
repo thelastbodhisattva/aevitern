@@ -1,0 +1,289 @@
+{
+  "benchmark": "ByteDance-Seed/Multi-SWE-bench (pure-Go)",
+  "docker_images_pulled": 0,
+  "go_version": "go version go1.26.5 windows/amd64",
+  "n_tasks": 12,
+  "per_repo_counts": {
+    "grpc/grpc-go": 4,
+    "zeromicro/go-zero": 3,
+    "cli/cli": 5
+  },
+  "tasks": [
+    {
+      "instance_id": "grpc__grpc-go-3201",
+      "repo": "grpc/grpc-go",
+      "base_commit": "7c1d326729dc9b0a07135f8902ddcc050ff8ab64",
+      "problem_statement": "# Re-resolution loop when service config is not supported\n\n### What version of gRPC are you using?\r\n\r\nv1.25.0 or later\r\n\r\n### What version of Go are you using (`go version`)?\r\n\r\n`go version go1.13.4 darwin/amd64`\r\n\r\n### What operating system (Linux, Windows, \u2026) and version?\r\n\r\nMac, Linux\r\n\r\n### What did you do?\r\nIf possible, provide a recipe for reproducing the error.\r\n\r\n### What did you expect to see?\r\n\r\nFor DNS resolver, the default frequency of DNS resolution is 30 minutes, so DNS resolution happens every 30 minutes.\r\n\r\n### What did you see instead?\r\n\r\nFor DNS resolver, the minimum duration for re-resolution is set to 30 seconds by `minDNSResRate`. When Service Config is invalid, DNS resolution happens every 30 seconds. This happens even if service config feature is not used, which means txt lookup returns error.\r\n\r\nThis is because of [polling](https://github.com/grpc/grpc-go/blob/v1.25.x/resolver_conn_wrapper.go#L221-L231) that is introduced from v1.25.0 for error handling. The `NewServiceConfig` is called from resolver when service config is updated. \r\nIn DNS resolver, [watcher](https://github.com/grpc/grpc-go/blob/v1.25.x/internal/resolver/dns/dns_resolver.go#L267) calls NewServiceConfig. The polling calls `ResolveNow` to do immediate re-resolution, so the request of dns resolution is queued in dns resolver. The request also makes a call of `NewServiceConfig`, so it becomes infinite loop.\r\n\r\nIf a resolver calls NewServiceConfig as a result of ResolveNow, the resolver possibly becomes loops. I'm not sure which part is bad, but NewServiceConfig should not be called when service config is disabled and it is better to have backoff for re-resolution.",
+      "gold_files_touched": [
+        "internal/resolver/dns/dns_resolver.go",
+        "resolver_conn_wrapper.go"
+      ],
+      "local_test_cmd": "go test -count=1 ./internal/resolver/dns",
+      "oracle_test_cmd": "go test -v -count=1 ./internal/resolver/dns",
+      "f2p_tests": [
+        "TestDisableServiceConfig"
+      ],
+      "anti_leak_verified": true,
+      "base_clean_pass_verified": true,
+      "base_f2p_verified": true,
+      "gold_pass_verified": true,
+      "mirror_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\mirrors\\grpc__grpc-go.git",
+      "hidden_test_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\grpc__grpc-go-3201\\hidden_test.patch",
+      "gold_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\grpc__grpc-go-3201\\gold_fix.patch"
+    },
+    {
+      "instance_id": "grpc__grpc-go-3119",
+      "repo": "grpc/grpc-go",
+      "base_commit": "ff5f0e93f53629c7f9b27f8bfe99e60fcfbeefcb",
+      "problem_statement": "# grpclb: fallback gracefully if no balancer addresses are provided\n\ngrpclb can be selected by `loadBalancingConfig` (in addition to the traditional \"are there balancer addresses in the resolved address list\" case), and if no balancer addresses are present when selected this way, the current grpclb implementation will be unhappy.  This needs to be handled more gracefully in case the scenario occurs, to prevent the client from being wedged.",
+      "gold_files_touched": [
+        "balancer/grpclb/grpclb.go",
+        "balancer/grpclb/grpclb_remote_balancer.go"
+      ],
+      "local_test_cmd": "go test -count=1 ./balancer/grpclb",
+      "oracle_test_cmd": "go test -v -count=1 ./balancer/grpclb",
+      "f2p_tests": [
+        "TestFallBackWithNoServerAddress"
+      ],
+      "anti_leak_verified": true,
+      "base_clean_pass_verified": true,
+      "base_f2p_verified": true,
+      "gold_pass_verified": true,
+      "mirror_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\mirrors\\grpc__grpc-go.git",
+      "hidden_test_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\grpc__grpc-go-3119\\hidden_test.patch",
+      "gold_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\grpc__grpc-go-3119\\gold_fix.patch"
+    },
+    {
+      "instance_id": "grpc__grpc-go-2735",
+      "repo": "grpc/grpc-go",
+      "base_commit": "b03f6fd5e3dfa7663a225c36a15d623159f6724b",
+      "problem_statement": "# More parameters for exponential connection backoff\n\n### Use case(s) - what problem will this feature solve?\r\n\r\nIn some cases we want to retry connections more aggressively compared to the default behavior (e.g. for health checkers in tests in order to detect that server is up faster).\r\n\r\n### Proposed Solution\r\n\r\nAdd tunable parameters as described in the [documentation](https://github.com/grpc/grpc/blob/master/doc/connection-backoff.md).\r\n\r\nIt can be done by extending `grpc.BackoffConfig` struct (and therefore is not a breaking change).",
+      "gold_files_touched": [
+        "backoff.go",
+        "balancer/grpclb/grpclb.go",
+        "balancer/xds/xds_client.go",
+        "clientconn.go",
+        "dialoptions.go",
+        "health/client.go",
+        "internal/backoff/backoff.go",
+        "resolver/dns/dns_resolver.go"
+      ],
+      "local_test_cmd": "go test -count=1 . ./internal/backoff",
+      "oracle_test_cmd": "go test -v -count=1 . ./internal/backoff",
+      "f2p_tests": [
+        "<compile_fail_on_base_with_test_patch>"
+      ],
+      "anti_leak_verified": true,
+      "base_clean_pass_verified": true,
+      "base_f2p_verified": true,
+      "gold_pass_verified": true,
+      "mirror_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\mirrors\\grpc__grpc-go.git",
+      "hidden_test_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\grpc__grpc-go-2735\\hidden_test.patch",
+      "gold_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\grpc__grpc-go-2735\\gold_fix.patch"
+    },
+    {
+      "instance_id": "grpc__grpc-go-2631",
+      "repo": "grpc/grpc-go",
+      "base_commit": "914c52b240b05e4562b1d09e5e7cf3c57495d442",
+      "problem_statement": "# grpclb keep drop index unless a new serverlist is received\n\nThis requires keeping the drop index from the previous picker when regenerating picker due to subchannel state change.\r\n\r\nOnly reset the drop index when picker is regenerated because of a serverlist update.",
+      "gold_files_touched": [
+        "balancer/grpclb/grpclb.go",
+        "balancer/grpclb/grpclb_picker.go",
+        "balancer/grpclb/grpclb_remote_balancer.go"
+      ],
+      "local_test_cmd": "go test -count=1 ./balancer/grpclb",
+      "oracle_test_cmd": "go test -v -count=1 ./balancer/grpclb",
+      "f2p_tests": [
+        "TestDropRequest"
+      ],
+      "anti_leak_verified": true,
+      "base_clean_pass_verified": true,
+      "base_f2p_verified": true,
+      "gold_pass_verified": true,
+      "mirror_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\mirrors\\grpc__grpc-go.git",
+      "hidden_test_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\grpc__grpc-go-2631\\hidden_test.patch",
+      "gold_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\grpc__grpc-go-2631\\gold_fix.patch"
+    },
+    {
+      "instance_id": "zeromicro__go-zero-2032",
+      "repo": "zeromicro/go-zero",
+      "base_commit": "93b3f5030fbf5cad686d552ab22b0d2506124a44",
+      "problem_statement": "# Support Server-Sent-Events?\n\n**Is your feature request related to a problem? Please describe.**\r\nGo-zero unsupport `SSE` without set global config `Timeout` to `0`. When i want to use `SSE`, must to set Header {\"upgrade\": \"websocket\"}. But chrome unsupport change header `Upgrade`\r\n\r\n**Describe the solution you'd like**\r\nA clear and concise description of what you want to happen.\r\nAdd a new header to identify the request SSE.\r\n\r\n**Describe alternatives you've considered**\r\nA clear and concise description of any alternative solutions or features you've considered.\r\nAdd new config for `SSE`. If set `SSE` config, skip `timeoutHandler`\r\n\r\n**Additional context**\r\nAdd any other context or screenshots about the feature request here.\r\nscheme 1\r\nPR: https://github.com/zeromicro/go-zero/pull/2028\r\n\r\nscheme 2\r\n![image](https://user-images.githubusercontent.com/51080110/174270934-96e5f4f8-669c-4d82-8641-7815889fb2b0.png)",
+      "gold_files_touched": [
+        "rest/engine.go",
+        "rest/server.go",
+        "rest/types.go"
+      ],
+      "local_test_cmd": "go test -count=1 ./rest",
+      "oracle_test_cmd": "go test -v -count=1 ./rest",
+      "f2p_tests": [
+        "<compile_fail_on_base_with_test_patch>"
+      ],
+      "anti_leak_verified": true,
+      "base_clean_pass_verified": true,
+      "base_f2p_verified": true,
+      "gold_pass_verified": true,
+      "mirror_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\mirrors\\zeromicro__go-zero.git",
+      "hidden_test_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\zeromicro__go-zero-2032\\hidden_test.patch",
+      "gold_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\zeromicro__go-zero-2032\\gold_fix.patch"
+    },
+    {
+      "instance_id": "zeromicro__go-zero-1964",
+      "repo": "zeromicro/go-zero",
+      "base_commit": "87800419f561aad044b0a46bbd4897fb5d54f620",
+      "problem_statement": "# Suggestion\uff1aAdd Route Print Info\n\nThis version and before does not have this feature,in some cases are not conveninet,such as for tester or new comer in a team;\r\nHope this feature comes soon. Thanks!",
+      "gold_files_touched": [
+        "rest/engine.go",
+        "rest/server.go"
+      ],
+      "local_test_cmd": "go test -count=1 ./rest",
+      "oracle_test_cmd": "go test -v -count=1 ./rest",
+      "f2p_tests": [
+        "<compile_fail_on_base_with_test_patch>"
+      ],
+      "anti_leak_verified": true,
+      "base_clean_pass_verified": true,
+      "base_f2p_verified": true,
+      "gold_pass_verified": true,
+      "mirror_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\mirrors\\zeromicro__go-zero.git",
+      "hidden_test_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\zeromicro__go-zero-1964\\hidden_test.patch",
+      "gold_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\zeromicro__go-zero-1964\\gold_fix.patch"
+    },
+    {
+      "instance_id": "zeromicro__go-zero-1821",
+      "repo": "zeromicro/go-zero",
+      "base_commit": "ec3e02624c0b6ea726b34de08d9192d4edaacb6b",
+      "problem_statement": "# Is is possible add `SetRecoverHandler` to customize recover handling\n\n**Is your feature request related to a problem? Please describe.**\r\nThere is a `httpx.SetErrorHandler` to customized error handling. Is is possible add `SetRecoverHandler` to customized recover handling.\r\nThe built-in `handler.RecoverHandler` return http code 500 with empty response body. I want to customized response body when internal error occurs.\r\n\r\n**Describe the solution you'd like**\r\nadd SetRecoverHandler or support customized RecoverHandler\r\n\r\n**Describe alternatives you've considered**\r\nUsing [middleware](https://go-zero.dev/en/middleware.html?h=middleware) also can solve my problem, but I'am not sure that will affect service monitoring.\r\n\r\n**Additional context**",
+      "gold_files_touched": [
+        "rest/engine.go",
+        "rest/handler/recoverhandler.go",
+        "rest/server.go"
+      ],
+      "local_test_cmd": "go test -count=1 ./rest/handler",
+      "oracle_test_cmd": "go test -v -count=1 ./rest/handler",
+      "f2p_tests": [
+        "<compile_fail_on_base_with_test_patch>"
+      ],
+      "anti_leak_verified": true,
+      "base_clean_pass_verified": true,
+      "base_f2p_verified": true,
+      "gold_pass_verified": true,
+      "mirror_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\mirrors\\zeromicro__go-zero.git",
+      "hidden_test_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\zeromicro__go-zero-1821\\hidden_test.patch",
+      "gold_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\zeromicro__go-zero-1821\\gold_fix.patch"
+    },
+    {
+      "instance_id": "cli__cli-10354",
+      "repo": "cli/cli",
+      "base_commit": "42c0cb038be4df1da392f544af5de9ef8b9c01fd",
+      "problem_statement": "# 2.66.0 regression: `gh pr` subcommands don't work anymore if called outside of Git repository\n\n### Describe the bug\n\nHi dear team!\n\nAfter upgrading to GitHub CLI `2.66.0` we noticed that running `gh pr <cmd> <url>` fails with the message:\n\nThe error message was the following:\n```\ncould not determine current branch: failed to run git: fatal: not a git repository (or any of the parent directories): .git\n```\n\nIt happens when we run the commands outside of git repository.\n\nWe use the `gh pr` command in composite action, providing a valid token and using `${{ github.event.pull_request.html_url }}` as PR URL. Previous versions worked without checking out the repository.\n\n### Affected version\n\n`2.66.0` \n\n### Steps to reproduce the behavior\n\n1. Upgrade to GitHub CLI 2.66.0\n2. Run any `gh pr` subcommand (e.g. `gh pr view <url>`) outside of git repository\n3. See error:\n```\ncould not determine current branch: failed to run git: fatal: not a git repository (or any of the parent directories): .git\n```\n\n### Expected vs actual behavior\n\nEarlier version of `gh pr` worked in our workflows without checking out the repository.\n\nWe would expect it to work, since we use `gh pr` with explicit PR URL, in which base and head branches are set.\n\n<!-- Note: Set `GH_DEBUG=true` for verbose logs or `GH_DEBUG=api` for verbose logs with HTTP traffic details. -->",
+      "gold_files_touched": [
+        "pkg/cmd/pr/shared/finder.go",
+        "pkg/cmd/pr/status/status.go"
+      ],
+      "local_test_cmd": "go test -count=1 ./git ./pkg/cmd/pr/shared",
+      "oracle_test_cmd": "go test -v -count=1 ./git ./pkg/cmd/pr/shared",
+      "f2p_tests": [
+        "TestFind"
+      ],
+      "anti_leak_verified": true,
+      "base_clean_pass_verified": true,
+      "base_f2p_verified": true,
+      "gold_pass_verified": true,
+      "mirror_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\mirrors\\cli__cli.git",
+      "hidden_test_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\cli__cli-10354\\hidden_test.patch",
+      "gold_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\cli__cli-10354\\gold_fix.patch"
+    },
+    {
+      "instance_id": "cli__cli-10154",
+      "repo": "cli/cli",
+      "base_commit": "6fe21d8f5224c5d8a58d210bd2bc70f5a008294c",
+      "problem_statement": "# `gh gist delete` does not prompt for a gist to delete or prompt for confirmation before deletion\n\n### Describe the bug\n\n- `gh gist delete` doesn't prompt for a gist to delete. This seems like it might be an oversight when compared to the behavior of other `gh gist` and `gh <some-command> delete` operations.\n- `gh gist delete` should prompt for a gist to delete and confirm the selection to delete.\n- `gh gist delete` also does not currently support `--yes` for non-interactive confirmation - perhaps it should? \n\n### Steps to reproduce the behavior\n\n```\ngh gist delete\n```\n### Expected vs actual behavior\n\n**Expected**\n\n```\n\u276f gh gist delete\n? Select a gist to delete [Use arrows to move, type to filter]\n> test.md test gist about 4 days ago\n  draft.md  about 2 months ago\n? Are you sure you want to delete gist test.md (Y/n)\n```\n\n**Actual**\n```\ngh gist delete\n\u276f gh gist delete\ncannot delete: gist argument required\n\nUsage:  gh gist delete {<id> | <url>} [flags]\n```\n\n### Notes\n\nDiscovered in #10042",
+      "gold_files_touched": [
+        "pkg/cmd/gist/delete/delete.go",
+        "pkg/cmd/gist/edit/edit.go",
+        "pkg/cmd/gist/shared/shared.go",
+        "pkg/cmd/gist/view/view.go"
+      ],
+      "local_test_cmd": "go test -count=1 ./pkg/cmd/gist/delete ./pkg/cmd/gist/shared",
+      "oracle_test_cmd": "go test -v -count=1 ./pkg/cmd/gist/delete ./pkg/cmd/gist/shared",
+      "f2p_tests": [
+        "<compile_fail_on_base_with_test_patch>"
+      ],
+      "anti_leak_verified": true,
+      "base_clean_pass_verified": true,
+      "base_f2p_verified": true,
+      "gold_pass_verified": true,
+      "mirror_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\mirrors\\cli__cli.git",
+      "hidden_test_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\cli__cli-10154\\hidden_test.patch",
+      "gold_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\cli__cli-10154\\gold_fix.patch"
+    },
+    {
+      "instance_id": "cli__cli-10048",
+      "repo": "cli/cli",
+      "base_commit": "8288011149e71d5658b80ebef393522ba2d0e7cc",
+      "problem_statement": "# `gh gist view` and `gh gist edit` prompts with no TTY\n\n### Describe the bug\n\n`gh gist view` and `gh gist edit` attempt to prompt when no TTY is available, but it should not.\n\nIt should behave more like `gh run view`, for example:\n\n<details><summary>Example `gh run view` behavior with no TTY</summary>\n<p>\n\n```\n\u276f gh run view | cat  \nrun or job ID required when not running interactively\n\nUsage:  gh run view [<run-id>] [flags]\n\nFlags:\n  -a, --attempt uint      The attempt number of the workflow run\n      --exit-status       Exit with non-zero status if run failed\n  -j, --job string        View a specific job ID from a run\n  -q, --jq expression     Filter JSON output using a jq expression\n      --json fields       Output JSON with the specified fields\n      --log               View full log for either a run or specific job\n      --log-failed        View the log for any failed steps in a run or specific job\n  -t, --template string   Format JSON output using a Go template; see \"gh help formatting\"\n  -v, --verbose           Show job steps\n  -w, --web               Open run in the browser\n  \n```\n\n</p>\n</details> \n\n### Steps to reproduce the behavior\n\n`gh gist view | cat`\n\n### Expected vs actual behavior\n\nExpected: `gh gist view` and `gh gist edit` should return an error & \"help\" output if no TTY is available when it would otherwise prompt.\nActual: `gh gist view` and `gh gist edit` attempts to prompt the user\n\n### Logs\n\n```\n\u276f gh gist view | cat\n? Select a gist  [Use arrows to move, type to filter]\n> test.md test gist about 19 hours ago\n  draft.md  about 2 months ago\n```",
+      "gold_files_touched": [
+        "pkg/cmd/gist/edit/edit.go",
+        "pkg/cmd/gist/view/view.go"
+      ],
+      "local_test_cmd": "go test -count=1 ./pkg/cmd/gist/edit ./pkg/cmd/gist/view",
+      "oracle_test_cmd": "go test -v -count=1 ./pkg/cmd/gist/edit ./pkg/cmd/gist/view",
+      "f2p_tests": [
+        "Test_editRun",
+        "Test_viewRun"
+      ],
+      "anti_leak_verified": true,
+      "base_clean_pass_verified": true,
+      "base_f2p_verified": true,
+      "gold_pass_verified": true,
+      "mirror_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\mirrors\\cli__cli.git",
+      "hidden_test_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\cli__cli-10048\\hidden_test.patch",
+      "gold_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\cli__cli-10048\\gold_fix.patch"
+    },
+    {
+      "instance_id": "cli__cli-9938",
+      "repo": "cli/cli",
+      "base_commit": "9177b22a213318ccc00a9b08fbac1dd14fb3a839",
+      "problem_statement": "# `baseRefOid` not returned by `gh pr view`\n\n### Describe the feature or problem you\u2019d like to solve\r\n\r\nCurrently only `baseRefName` is returned by `gh pr view`. `baseRefOid` is more useful and should be returned as well IMHO. \r\n\r\n### Proposed solution\r\n\r\nE.g. I have gh plugin in neovim that would show correct diff using Diffview.nvim if `baseRefOid` were available. Example code here: https://github.com/daliusd/ghlite.nvim/pull/8",
+      "gold_files_touched": [
+        "api/queries_pr.go",
+        "api/query_builder.go"
+      ],
+      "local_test_cmd": "go test -count=1 ./pkg/cmd/pr/view",
+      "oracle_test_cmd": "go test -v -count=1 ./pkg/cmd/pr/view",
+      "f2p_tests": [
+        "TestJSONFields"
+      ],
+      "anti_leak_verified": true,
+      "base_clean_pass_verified": true,
+      "base_f2p_verified": true,
+      "gold_pass_verified": true,
+      "mirror_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\mirrors\\cli__cli.git",
+      "hidden_test_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\cli__cli-9938\\hidden_test.patch",
+      "gold_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\cli__cli-9938\\gold_fix.patch"
+    },
+    {
+      "instance_id": "cli__cli-9933",
+      "repo": "cli/cli",
+      "base_commit": "9177b22a213318ccc00a9b08fbac1dd14fb3a839",
+      "problem_statement": "# Broken installation of extension in development\n\n### Describe the bug\r\n\r\nI tried installing extension in development from a local folder and while extension appears installed according to the `list` command, it is not executable. \r\n\r\n### Steps to reproduce the behavior\r\n\r\n0. Checkout https://github.com/IvanRibakov/gh-workflow-stats and navigate to the repo root\r\n1. Install extension from local folder: `gh extensions install .`\r\n2. Check that extension appears installed: `gh ext list`\r\n3. Invoke installed extension: `gh workflow-stats -h`\r\n\r\n### Expected vs actual behavior\r\n\r\nExpecting extension in development installed from a local folder to be usable as if it was installed from Github repo tagged release, instead getting a broken installation that is unusable.\r\n\r\n### Logs\r\n\r\n```\r\n$ pwd\r\n<some-path>/gh-workflow-stats\r\n\r\n$ git status\r\nOn branch feature/filter_multiple_statuses\r\nYour branch is up to date with 'origin/feature/filter_multiple_statuses'.\r\n\r\nnothing to commit, working tree clean\r\n\r\n$ gh ext list\r\nno installed extensions found\r\n\r\n$ GH_DEBUG=true gh extensions install .\r\n\r\n$ gh ext list\r\nNAME               REPO  VERSION\r\ngh workflow-stats        \r\n\r\n$ gh workflow-stats -h\r\nfailed to run extension: fork/exec /home/ivan/.local/share/gh/extensions/gh-workflow-stats/gh-workflow-stats: no such file or directory\r\n\r\n$ ls -la /home/ivan/.local/share/gh/extensions/gh-workflow-stats\r\nlrwxrwxrwx 1 ivan ivan 47 Oct 15 13:26 /home/ivan/.local/share/gh/extensions/gh-workflow-stats -> <some-path>/gh-workflow-stats\r\n```",
+      "gold_files_touched": [
+        "pkg/cmd/extension/command.go",
+        "pkg/cmd/extension/manager.go"
+      ],
+      "local_test_cmd": "go test -count=1 ./pkg/cmd/extension",
+      "oracle_test_cmd": "go test -v -count=1 ./pkg/cmd/extension",
+      "f2p_tests": [
+        "<compile_fail_on_base_with_test_patch>"
+      ],
+      "anti_leak_verified": true,
+      "base_clean_pass_verified": true,
+      "base_f2p_verified": true,
+      "gold_pass_verified": true,
+      "mirror_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\mirrors\\cli__cli.git",
+      "hidden_test_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\cli__cli-9933\\hidden_test.patch",
+      "gold_patch_path": "C:\\Users\\Samael\\.gemini\\antigravity-cli\\brain\\f834e32c-0c96-4260-b831-22c85a57914d\\scratch\\multiswebench\\patches\\cli__cli-9933\\gold_fix.patch"
+    }
+  ]
+}
