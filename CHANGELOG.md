@@ -5,6 +5,25 @@ All notable changes to `aevitern` (`evitern`) are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-30
+
+### Added
+- **In-Process Bounded `SwarmBoard` Peer Blackboard (`crates/evitern-runtime/src/swarm_exec.rs`, `codemode.rs`, `prompt.rs`):**
+  - Added `SwarmBoard` (`SWARM_BOARD_MAX_NOTES = 32`, `SWARM_BOARD_MAX_BODY_BYTES = 240`, scrubbed via `SecretScrubber`, single-lock `post` / `drain_unread` / `snapshot`) scoped per swarm wave in `execute_subagent_swarm_hermetic`, with final `board_notes` recorded on `SwarmExecutionOutcome`.
+  - Exposed `"swarm_note"` host op + `tools.swarm_note(kind, text)` (`dead_end | contract | bug | note`) in `JS_PRELUDE` and `CODEMODE_TYPED_STUBS`, piggybacking unread peer notes onto the tail of sibling tool results (`"swarm_notes"`) with `0` extra chat turns and `0%` KV-prefix drift.
+- **Auxiliary State-Machine `/dream` Memory Consolidation (`crates/evitern-core/src/ledger.rs`, `crates/evitern-cli/src/tui.rs`):**
+  - Extracted `DurableStepLedger::active_memory_entries` and added `build_dream_consolidation_prompt` (`KNOWN -> TOOLS -> PATTERN -> OP`) + `apply_dream_ops` (`NEW`, `UPDATE` -> `MemoryAction::Consolidate`, `FORGET` -> `MemoryAction::Tombstone`, `LEAVE`, anti-hedging filter, secret scrubbing, `<= 8` ops/pass).
+  - Wired TUI `/dream` to run `spawn_dream_consolidation` asynchronously on `resolve_scout_binding(cfg)` (`roles.system1 -> worker -> coordinator`) and stage `MemoryEpochState::SwapReady` on `TurnEvent::DreamDone` (preserving `0%` mid-epoch KV prefix drift, with offline synchronous fallback when unconfigured).
+
+### Changed
+- Switched CI and Release macOS runners from `macos-15` (arm64) to `macos-15-intel` to avoid hosted macOS arm64 capacity exhaustion while still cross-compiling and verifying both Apple Silicon (`aarch64-apple-darwin`) and Intel (`x86_64-apple-darwin`) release archives.
+
+### Security
+- **QuickJS-NG Use-After-Free Fix (`RUSTSEC-2026-0709`):** Upgraded `rquickjs` `0.9.0` -> `0.15.0` (`rquickjs-sys 0.15.0`), replacing the vulnerable vendored `quickjs-ng` snapshot and migrating pending-job draining to `Ctx::drain_jobs()`.
+
+### Verified
+- `cargo fmt --all -- --check`, `cargo clippy --locked --offline` (default & `--no-default-features`, `0` warnings), `cargo test --locked --offline --workspace` (**`235/235`** Windows MSVC PASS, including `swarm_board_bounds_scrubs_and_piggybacks_unread_peer_notes` and `dream_consolidation_applies_new_update_forget_and_filters_hedges`), and `scripts/static_judge.py` (`<= 27,000` prod LoC, `0` double locks, `0` benchmax hits).
+
 ## [1.0.0] - 2026-12-21
 
 ### Added

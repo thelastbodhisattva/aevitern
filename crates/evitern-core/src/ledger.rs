@@ -1090,7 +1090,7 @@ impl DurableStepLedger {
         })
     }
 
-    pub fn materialize_memory_snapshot(&self) -> Result<(String, String)> {
+    pub fn active_memory_entries(&self) -> Result<Vec<(i64, String, String)>> {
         let mut st = self.conn.prepare_cached(
             "SELECT id, scope, action, content, target_id FROM memory_events ORDER BY id ASC",
         )?;
@@ -1112,12 +1112,158 @@ impl DurableStepLedger {
                 alive.insert(id, (sc, body));
             }
         }
+        Ok(alive.into_iter().map(|(id, (s, b))| (id, s, b)).collect())
+    }
+
+    pub fn materialize_memory_snapshot(&self) -> Result<(String, String)> {
+        let alive = self.active_memory_entries()?;
         let mut view = String::from("<frozen_memory_view>\n");
-        for (id, (sc, body)) in &alive {
+        for (id, sc, body) in &alive {
             view.push_str(&format!("- [m{id} {sc}] {body}\n"));
         }
         view.push_str("</frozen_memory_view>");
         Ok((blake3::hash(view.as_bytes()).to_hex().to_string(), view))
+    }
+
+    pub fn apply_dream_ops(
+        &mut self,
+        ops_text: &str,
+        epoch_id: u64,
+        sc: &SecretScrubber,
+    ) -> Result<usize> {
+        const MAX_DREAM_OPS: usize = 8;
+        const HEDGES: &[&str] = &[
+            "may have",
+            "might have",
+            "possibly",
+            "reportedly",
+            "probably",
+        ];
+        let mut active_ids: BTreeSet<i64> = self
+            .active_memory_entries()?
+            .into_iter()
+            .map(|(id, _, _)| id)
+            .collect();
+        let mut applied = 0usize;
+        for raw in ops_text.lines() {
+            if applied >= MAX_DREAM_OPS {
+                break;
+            }
+            let line = raw.trim().trim_start_matches("- ").trim();
+            if line.is_empty() || line.eq_ignore_ascii_case("LEAVE") {
+                continue;
+            }
+            let mut parts = line.splitn(4, '|');
+            let Some(op) = parts.next().map(str::trim) else {
+                continue;
+            };
+            let clean_fact = |s: &str| -> Option<String> {
+                let low = s.to_ascii_lowercase();
+                if HEDGES.iter().any(|h| low.contains(h)) {
+                    return None;
+                }
+                let scrubbed = sc.scrub_cow(s);
+                let flat: String = scrubbed.split_whitespace().collect::<Vec<_>>().join(" ");
+                if flat.is_empty() {
+                    return None;
+                }
+                let end = crate::floor_utf8(&flat, 240);
+                Some(flat[..end].to_owned())
+            };
+            match op.to_ascii_uppercase().as_str() {
+                "NEW" => {
+                    let (Some(scope), Some(fact_raw)) = (parts.next(), parts.next()) else {
+                        continue;
+                    };
+                    let scope = scope.trim();
+                    if !scope.is_empty()
+                        && let Some(fact) = clean_fact(fact_raw)
+                    {
+                        self.record_memory(
+                            scope,
+                            MemoryAction::Promote,
+                            &fact,
+                            None,
+                            "dream:system1",
+                            epoch_id,
+                        )?;
+                        applied += 1;
+                    }
+                }
+                "UPDATE" => {
+                    let (Some(id_s), Some(scope), Some(fact_raw)) =
+                        (parts.next(), parts.next(), parts.next())
+                    else {
+                        continue;
+                    };
+                    let Ok(id) = id_s.trim().trim_start_matches('m').parse::<i64>() else {
+                        continue;
+                    };
+                    let scope = scope.trim();
+                    if !scope.is_empty()
+                        && active_ids.contains(&id)
+                        && let Some(fact) = clean_fact(fact_raw)
+                    {
+                        self.record_memory(
+                            scope,
+                            MemoryAction::Consolidate,
+                            &fact,
+                            Some(id),
+                            "dream:system1",
+                            epoch_id,
+                        )?;
+                        active_ids.remove(&id);
+                        applied += 1;
+                    }
+                }
+                "FORGET" => {
+                    let Some(id_s) = parts.next() else {
+                        continue;
+                    };
+                    let Ok(id) = id_s.trim().trim_start_matches('m').parse::<i64>() else {
+                        continue;
+                    };
+                    if active_ids.remove(&id) {
+                        self.record_memory(
+                            "dream",
+                            MemoryAction::Tombstone,
+                            "",
+                            Some(id),
+                            "dream:system1",
+                            epoch_id,
+                        )?;
+                        applied += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(applied)
+    }
+
+    pub fn build_dream_consolidation_prompt(
+        active: &[(i64, String, String)],
+        tail: &[(String, String)],
+    ) -> String {
+        let mut p = String::from(
+            "Consolidate durable repository memories from the session tail.\n\
+             Use compact state tags (<=120+50*|ops| words): KNOWN -> TOOLS -> PATTERN -> OP.\n\
+             Under OP emit 0..8 lines, each strictly one of:\n\
+             NEW|<scope>|<verified_fact>\n\
+             UPDATE|<id>|<scope>|<updated_fact>\n\
+             FORGET|<id>\n\
+             LEAVE\n\
+             Never speculate or hedge (no 'may have', 'possibly', 'probably').\n\nACTIVE_MEMORIES:\n",
+        );
+        for (id, sc, body) in active.iter().take(40) {
+            p.push_str(&format!("- [m{id} {sc}] {body}\n"));
+        }
+        p.push_str("\nSESSION_TAIL:\n");
+        for (role, text) in tail.iter().rev().take(12).rev() {
+            let end = crate::floor_utf8(text, 600);
+            p.push_str(&format!("[{role}] {}\n", &text[..end]));
+        }
+        p
     }
 
     pub fn commit_layerfs_patch(
@@ -3658,6 +3804,52 @@ mod tests {
         assert_eq!(bounded.len(), 1);
         assert!(bounded[0].body.len() <= 45);
         assert!(bounded[0].body.is_char_boundary(bounded[0].body.len()));
+        Ok(())
+    }
+
+    #[test]
+    fn dream_consolidation_applies_new_update_forget_and_filters_hedges() -> Result<()> {
+        let mut l = DurableStepLedger::open_in_memory()?;
+        let sc = SecretScrubber::new()?;
+        let m1 = l.record_memory("repo", MemoryAction::Promote, "old port 8080", None, "u", 1)?;
+        let m2 = l.record_memory(
+            "repo",
+            MemoryAction::Promote,
+            "stale temp note",
+            None,
+            "u",
+            1,
+        )?;
+
+        let active = l.active_memory_entries()?;
+        assert_eq!(active.len(), 2);
+        let prompt = DurableStepLedger::build_dream_consolidation_prompt(
+            &active,
+            &[("user".into(), "switched port to 9090".into())],
+        );
+        assert!(prompt.contains(&format!("[m{} repo]", m1.id)));
+        assert!(prompt.contains("KNOWN -> TOOLS -> PATTERN -> OP"));
+
+        let ops = format!(
+            "KNOWN: port changed\n\
+             OP:\n\
+             UPDATE|m{}|repo|port is now 9090\n\
+             FORGET|m{}\n\
+             NEW|build|cargo test --offline passes\n\
+             NEW|spec|this may have been a flaky test\n\
+             FORGET|99999\n\
+             LEAVE\n",
+            m1.id, m2.id
+        );
+        let applied = l.apply_dream_ops(&ops, 2, &sc)?;
+        assert_eq!(applied, 3);
+
+        let (_, view) = l.materialize_memory_snapshot()?;
+        assert!(view.contains("port is now 9090"));
+        assert!(view.contains("cargo test --offline passes"));
+        assert!(!view.contains("old port 8080"));
+        assert!(!view.contains("stale temp note"));
+        assert!(!view.contains("flaky test"));
         Ok(())
     }
 }

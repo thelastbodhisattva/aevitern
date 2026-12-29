@@ -24,6 +24,7 @@ pub const CODEMODE_TYPED_STUBS: &str = concat!(
     "  query_repo_memory(query: string, kind?: string, offset?: number, limit?: number): Res<unknown>;\n",
     "  call_mcp(tool: string, args?: Record<string, unknown>): Res<unknown>;\n",
     "  spawn_swarm(requests: Array<{ id: string; role: \"scout\" | \"builder\" | \"verifier\"; goal: string; write_paths?: string[]; max_turns?: number }>): Res<{ reports: Array<{ id: string; role: string; ok: boolean; body: string; truncated: boolean; estimated_tokens: number; touched_files: string[] }>; cas_commit_id?: string; spills: number }>;\n",
+    "  swarm_note(kind: \"dead_end\" | \"contract\" | \"bug\" | \"note\", text: string): Res<{ posted: boolean; seq?: number }>;\n",
     "};\n",
     "declare const lsp: {\n",
     "  definition(path: string, line: number, col?: number): Res<unknown>;\n",

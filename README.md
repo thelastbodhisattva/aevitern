@@ -26,7 +26,7 @@ Most coding agents burn API budgets re-prefilling invalidated KV caches, lose st
 - **One Endless Session (`OptChat v2` + Tri-Provider Frozen KV Cache):** Locks prompt prefixes byte-for-byte across OpenAI `/v1/chat/completions`, OpenAI `/v1/responses` (`encrypted_content`), Anthropic Messages (4-slot `cache_control`, opt-in `1h` TTL, adaptive thinking, intact multi-turn thinking blocks), and Native Gemini (`cachedContent`, `thoughtSignature`). Pairs zero-LLM Tier-1 folding and isolated `branch_and_fold` subagents (`System-1 + CodeMode`) with `OptChat v2` background shadow compaction (`70%` soft-water / `85%` high-water, `0 ms` atomic swap) and lossless SQLite `recall_history` zoom.
 - **Polyglot Editing, LSP Deltas, and `CodeMode`:** Ships 9+1 native parallel wire tools (`read_files`, `regex-lite` `grep`, gitignore-aware `glob`, atomic multi-file `tx_patch` v2 with `create|modify|delete|rename`, CRLF preservation, bottom-to-top hunk splicing, and `scope::name` selectors, `lsp` with LSP 3.17 diagnostic deltas across Rust/Go/Python/TS/C++/Java, `repo_map`, `run_cmd`, `spawn_agent`, `recall_history`, `call_mcp`). Adds lazy `OnceLock` QuickJS `codemode` (`default = ["codemode"]`, opt-out via `--no-default-features`).
 - **Crash-Durable Ledger, Safe-by-Default Sandbox, and Multi-Surface Runtime:** Stores step state, tool-effect replay guards, BLAKE3 file snapshots (`Ctrl-Z` atomic undo including commit-#1 greenfield file deletion), `/fork <cas_id>` transcript slicing, and lossless `--resume latest` in one SQLite WAL database (`synchronous = FULL`). Defaults to `ApprovalMode::WorkspaceWrite` with credential-store read denies (`.env`, `.ssh`, `.aws`, `.git`, `.evitern`), destructive/network escalation checks, Linux Landlock + seccomp BPF, macOS Seatbelt, Windows Job Objects, and `--hermetic` air-gap mode. Runs as a Ratatui TUI, headless CLI, detachable `daemon`/`attach`, or stdio ACP (`serve --acp`) with stdio and Streamable-HTTP MCP.
-- **Small Single Binary (`~4.9 MiB`, `1.31 ms` Linux Cold-Start):** Compiles three Rust crates (`26,609` prod LoC) into one executable: **`4.89 MiB`** (`5,128,704 B`) Windows x64 and **`4.85 MiB`** (`5,087,024 B`) Linux x64 with `codemode`, or **`4.29 MiB` / `4.65 MiB`** without `codemode`. Bundles SQLite `3.54.1` and `rustls` with native OS trust roots. Ships with zero hardcoded models, providers, or API keys.
+- **Small Single Binary (`~4.9 MiB`, `1.31 ms` Linux Cold-Start):** Compiles three Rust crates (`26,936` prod LoC) into one executable: **`4.89 MiB`** (`5,128,704 B`) Windows x64 and **`4.85 MiB`** (`5,087,024 B`) Linux x64 with `codemode`, or **`4.29 MiB` / `4.65 MiB`** without `codemode`. Bundles SQLite `3.54.1` and `rustls` with native OS trust roots. Ships with zero hardcoded models, providers, or API keys.
 
 ---
 
@@ -52,13 +52,13 @@ Download archives from [GitHub Releases](https://github.com/thelastbodhisattva/a
 
 | Platform | Archive |
 | --- | --- |
-| Windows (x64) | `evitern-v1.0.0-windows-x64.zip` |
-| Windows (ARM64) | `evitern-v1.0.0-windows-arm64.zip` |
-| macOS (Apple Silicon) | `evitern-v1.0.0-macos-apple-silicon.tar.gz` |
-| macOS (Intel x64) | `evitern-v1.0.0-macos-intel.tar.gz` |
-| Linux (x64) | `evitern-v1.0.0-linux-x64.tar.gz` |
-| Linux (x64 static musl) | `evitern-v1.0.0-linux-x64-musl.tar.gz` |
-| Linux (ARM64) | `evitern-v1.0.0-linux-arm64.tar.gz` |
+| Windows (x64) | `evitern-v1.1.0-windows-x64.zip` |
+| Windows (ARM64) | `evitern-v1.1.0-windows-arm64.zip` |
+| macOS (Apple Silicon) | `evitern-v1.1.0-macos-apple-silicon.tar.gz` |
+| macOS (Intel x64) | `evitern-v1.1.0-macos-intel.tar.gz` |
+| Linux (x64) | `evitern-v1.1.0-linux-x64.tar.gz` |
+| Linux (x64 static musl) | `evitern-v1.1.0-linux-x64-musl.tar.gz` |
+| Linux (ARM64) | `evitern-v1.1.0-linux-arm64.tar.gz` |
 
 ### From Source or crates.io
 
@@ -180,8 +180,8 @@ flowchart LR
 ### Key Engineering Mechanisms
 
 - **Frozen Prefix & Tri-Provider KV Parity (`kv_cache.rs`, `transport.rs`, `thinking.rs`):** Serializes prompts as `[tools][system][frozen_memory_view][conversation_tail]` under `PrefixInvarianceGuard` and `IncrementalPrefixHasher` (`119 ns`, `0` allocs). Preserves `thinking`/`redacted_thinking` blocks across prior Anthropic turns (4-slot `cache_control`, opt-in `ttl: "1h"`, adaptive thinking, matching keep-alive payloads), round-trips OpenAI `/v1/responses` `encrypted_content` with flat tool schemas, and round-trips Native Gemini `cachedContent` + `thoughtSignature`.
-- **OptChat v2 Endless Session (`optchat.rs`, `session_engine.rs`, `tui.rs`):** Distills older turns in the background at `70%` context (`ShadowCompactionFsm`) via `resolve_scout_binding` (`system1 -> worker -> coordinator`) without mutating the hot KV prefix. Swaps in `0 ms` at `85%` or `/compact` while preserving concurrent tail turns, falls back to Tier-1 zero-LLM deterministic folding (`fold_stale_tool_messages`) when needed, and exposes read-only `recall_history` for secret-scrubbed SQLite transcript zoom.
-- **Polyglot Editing, LSP Deltas, and `CodeMode` (`patch_tx.rs`, `tools.rs`, `codemode.rs`, `lsp_client.rs`):** Atomic multi-file `tx_patch` v2 handles `create|modify|delete|rename`, CRLF preservation, minimum-common-indent rebasing, bottom-to-top hunk splicing, `scope::name` symbol selectors, and net-new LSP 3.17 diagnostic deltas (`rust-analyzer`, `gopls`, `basedpyright`/`pyright`, `vtsls`/`typescript-language-server`, `clangd`, `jdtls`). `codemode` runs behind lazy `OnceLock` QuickJS workers sharing the same Rust `HostCtx` primitives.
+- **OptChat v2 Endless Session & Background `/dream` Consolidation (`optchat.rs`, `ledger.rs`, `session_engine.rs`, `tui.rs`):** Distills older turns in the background at `70%` context (`ShadowCompactionFsm`) via `resolve_scout_binding` (`system1 -> worker -> coordinator`) without mutating the hot KV prefix. Swaps in `0 ms` at `85%` or `/compact` while preserving concurrent tail turns, falls back to Tier-1 zero-LLM deterministic folding (`fold_stale_tool_messages`) when needed, and exposes read-only `recall_history` for secret-scrubbed SQLite transcript zoom. `/dream` runs an out-of-band `roles.system1` state-machine consolidation pass (`KNOWN -> TOOLS -> PATTERN -> OP`: `NEW`, `UPDATE`, `FORGET`, `LEAVE` with anti-hedging filtering) that writes `MemoryAction::{Promote, Consolidate, Tombstone}` to SQLite and stages `MemoryEpochState::SwapReady` with `0%` mid-epoch KV drift.
+- **Polyglot Editing, LSP Deltas, `CodeMode`, and `SwarmBoard` (`patch_tx.rs`, `tools.rs`, `codemode.rs`, `lsp_client.rs`, `swarm_exec.rs`):** Atomic multi-file `tx_patch` v2 handles `create|modify|delete|rename`, CRLF preservation, minimum-common-indent rebasing, bottom-to-top hunk splicing, `scope::name` symbol selectors, and net-new LSP 3.17 diagnostic deltas (`rust-analyzer`, `gopls`, `basedpyright`/`pyright`, `vtsls`/`typescript-language-server`, `clangd`, `jdtls`). `codemode` runs behind lazy `OnceLock` QuickJS workers sharing the same Rust `HostCtx` primitives. Concurrent wave workers share dead ends and cross-file contracts mid-wave through an in-process bounded `SwarmBoard` (`tools.swarm_note(dead_end|contract|bug|note)`, `<= 32` scrubbed `240 B` notes/wave) piggybacked onto the tail of unread sibling tool results (`0` extra chat turns, `0%` KV-prefix drift).
 - **Crash-Durable Ledger & Safe-by-Default Sandbox (`ledger.rs`, `sandbox.rs`, `process.rs`):** Single-commit SQLite WAL with `Safe` vs. `Unsafe -> Uncertain` replay guards, BLAKE3 CAS commits + baseline tombstones (`Ctrl-Z` greenfield undo), `ApprovalMode::WorkspaceWrite` default, credential-store read denies, destructive/network command escalation checks, Linux Landlock user-toolchain allowlists + seccomp BPF, macOS Seatbelt profiles, and Windows Job Objects.
 
 ---
@@ -219,7 +219,7 @@ flowchart LR
 | `/verify <cmd>` | Run Stage-A verification against the current workspace |
 | `/roles` | Show configured coordinator, reviewer, worker, and System-1 bindings |
 | `/ste [on\|off]` | Toggle user-facing ~80% ASD-STE100 prose without breaking the active KV prefix |
-| `/dream` / `/memory [note]` | Queue background memory consolidation or inspect/append frozen memory notes |
+| `/dream` / `/memory [note]` | Run background `system1` memory consolidation (`NEW\|UPDATE\|FORGET\|LEAVE` -> `SwapReady`) or inspect/append frozen memory notes |
 | `/pin <id> <rule>` / `/unpin <id>` | Pin or remove immutable rules retained across compactions |
 | `/think` | Cycle ANSI-sanitized reasoning trace display (`Collapsed` / `Summary` / `Expanded`) |
 | `/clear` / `/help` / `/quit` / `/exit` | Clear log view, toggle keybinding overlay, or persist state and exit |
@@ -291,8 +291,8 @@ Run over `26m 28s` (`1,588.32 s`) with chunk-level per-run nonce salting (`cache
 
 | Gate / Audit | Verified Outcome (`v1.0.0`) | Reference |
 | --- | --- | --- |
-| Static & Anti-Benchmaxxing Judge | **`26,609`** prod LoC (`<= 27,000`), `0` clippy warnings (default & minimal), `0` double locks, `0` hardcoded defaults, `0` `benchmax_hits` | [`scripts/static_judge.py`](scripts/static_judge.py) |
-| Dual-Platform Test Suites | **`233/233`** Windows MSVC + **`235/235`** Linux x64 WSL2 (`0` failures) | [`crates/`](crates/) |
+| Static & Anti-Benchmaxxing Judge | **`26,936`** prod LoC (`<= 27,000`), `0` clippy warnings (default & minimal), `0` double locks, `0` hardcoded defaults, `0` `benchmax_hits` | [`scripts/static_judge.py`](scripts/static_judge.py) |
+| Dual-Platform Test Suites | **`235/235`** Windows MSVC + **`235/235`** Linux x64 WSL2 (`0` failures) | [`crates/`](crates/) |
 | Release Footprint & Latency | **`4.89 MiB`** (`5,128,704 B`) Win / **`4.85 MiB`** (`5,087,024 B`) Linux (`4.29 / 4.65 MiB` minimal); **`10.96 ms`** Win / **`1.31 ms`** Linux `--version` cold-start; **`50.12 ms`** TTFI; **`<= 25 ms`** 5,000-file `run_cmd` overhead | [`Cargo.toml`](Cargo.toml) |
 | TLA+ / TLC Formal Proof | **`15` specs / `20/20` TLC runs** (`335,499` generated / `94,923` distinct states, **`0` violations**), including `OptChatShadowSawtooth`, `AtomicTxPatchLifecycle`, `SessionEngineLockstep`, and `PrefixSafeFoldingAndThinking` | [`specs/tla/tlc-results.json`](specs/tla/tlc-results.json) |
 | OS Chaos & Security Hardening | **`5/5`** OS chaos tests (`0` orphan processes), **`26/26`** security audit findings closed (`SEC-01`..`SEC-26`), `RUSTSEC-2026-0459` patched (`rusqlite 0.41.1` / SQLite `3.54.1`), `WorkspaceWrite` default + credential denies | [`crates/evitern-cli/tests/chaos_suite.rs`](crates/evitern-cli/tests/chaos_suite.rs), [`docs/security-audit-v040.md`](docs/security-audit-v040.md) |

@@ -272,6 +272,11 @@ struct HostCtx {
     ws_cache: Arc<std::sync::Mutex<rm::WorkspaceCache>>,
     lsp: std::sync::Mutex<LspMux>,
     session_id: String,
+    swarm_board: Option<(
+        crate::swarm_exec::SwarmBoard,
+        String,
+        std::sync::atomic::AtomicUsize,
+    )>,
 }
 
 fn is_mutating_op(op: &str) -> bool {
@@ -784,8 +789,14 @@ impl HostCtx {
         cancel_rx: Option<&tokio::sync::watch::Receiver<bool>>,
         rem_ms: Option<u64>,
     ) -> String {
+        let unread = self
+            .swarm_board
+            .as_ref()
+            .map(|(b, wid, cur)| b.drain_unread(wid, cur))
+            .unwrap_or_default();
         match self.dispatch_bracketed(op, v, flags, cancel_rx, rem_ms) {
-            Ok(data) => json!({"ok": true, "data": data}).to_string(),
+            Ok(data) if unread.is_empty() => json!({"ok": true, "data": data}).to_string(),
+            Ok(data) => json!({"ok": true, "data": data, "swarm_notes": unread}).to_string(),
             Err((code, message)) => {
                 json!({"ok": false, "error": {"code": code, "message": message}}).to_string()
             }
@@ -905,6 +916,17 @@ impl HostCtx {
                 self.call_lsp(op, v)
             }
             "spawn_swarm" => self.call_spawn_swarm(v),
+            "swarm_note" => {
+                let text = vstr(v, "text")
+                    .or_else(|| vstr(v, "body"))
+                    .ok_or_else(|| tool_err("missing_arg", "text required"))?;
+                let kind = vstr(v, "kind").unwrap_or("note");
+                let Some((board, wid, _)) = &self.swarm_board else {
+                    return Ok(json!({"posted": false, "reason": "not_in_swarm"}));
+                };
+                let note = board.post(wid, kind, text, &self.sc);
+                Ok(json!({"posted": note.is_some(), "seq": note.map(|n| n.seq)}))
+            }
             other => Err(tool_err("unknown_tool", format!("unknown tool '{other}'"))),
         }
     }
@@ -2189,7 +2211,7 @@ impl Drop for CodemodeEngine {
 }
 
 #[cfg(feature = "codemode")]
-const JS_PRELUDE: &str = r#"(()=>{const __hc=globalThis.__host_call,__cl=globalThis.__console_log,__jp=JSON.parse,__js=JSON.stringify;delete globalThis.__host_call;delete globalThis.__console_log;let __last_tool=null;Object.defineProperty(globalThis,"__ev_last_tool",{get:()=>__last_tool,configurable:true});const __i=(o,a)=>{const __r=__jp(__hc(o,__js(a||{})));if(!__r.ok&&(__r.data===undefined||__r.data===null)){const __d=[];Object.assign(__d,{files:[],results:[],locations:[],items:[],matches:[],hits:[],entries:[],symbols:[],diagnostics:[],content:"",stdout:"",stderr:""});__r.data=__d;}if(__r.data&&typeof __r.data==="object"){if(__r.stdout===undefined&&__r.data.stdout!==undefined)__r.stdout=__r.data.stdout;if(__r.stderr===undefined&&__r.data.stderr!==undefined)__r.stderr=__r.data.stderr;if(__r.exit_code===undefined&&__r.data.exit_code!==undefined)__r.exit_code=__r.data.exit_code;if(__r.content===undefined&&__r.data.content!==undefined)__r.content=__r.data.content;if(__r.files===undefined&&__r.data.files!==undefined)__r.files=__r.data.files;if(__r.entries===undefined&&__r.data.entries!==undefined)__r.entries=__r.data.entries;}__last_tool=Object.assign({op:o},__r);return __r;};const __ld=(p,l,c)=>__i("lsp_definition",typeof p==="string"?{path:p,line:l,col:c}:p),__lr=(p,l,c,n)=>__i("lsp_references",typeof p==="string"?{path:p,line:l,col:c,limit:n}:p),__lh=(p,l,c)=>__i("lsp_hover_type",typeof p==="string"?{path:p,line:l,col:c}:p),__lg=p=>__i("lsp_diagnostics",typeof p==="string"?{path:p}:p);globalThis.lsp=Object.freeze({definition:__ld,references:__lr,hover_type:__lh,diagnostics:__lg});const __lf=(a,g)=>__i("list_files",typeof a==="string"?(g!==undefined?{dir:a,glob:g}:(a.includes("*")||a.includes("?")?{glob:a}:{dir:a})):a),__gb=(a,d,m)=>__i("grep_batch",typeof a==="string"?{queries:[a],dir:d,max_hits_per_query:m}:Array.isArray(a)?{queries:a,dir:d,max_hits_per_query:m}:a);globalThis.tools=Object.freeze({read_file:(a,s,e,an)=>__i("read_file",typeof a==="string"?(s&&typeof s==="object"?Object.assign({path:a},s):{path:a,start_line:s,end_line:e,anchored:an}):a),read_files_batch:(a,m)=>__i("read_files_batch",typeof a==="string"?{paths:[a],max_bytes_per_file:m}:Array.isArray(a)?{paths:a,max_bytes_per_file:m}:a),write_file:(a,c)=>__i("write_file",typeof a==="string"?{path:a,content:c}:a),edit_block:(a,s,r,sk)=>__i("edit_block",typeof a==="string"?{path:a,search:s,replace:r,skip_syntax_check:sk}:a),edit_anchored:(a,s,e,r,sk)=>__i("edit_anchored",typeof a==="string"?{path:a,start:s,end:e,replace:r,skip_syntax_check:sk}:a),tx_patch:(a,o)=>__i("tx_patch",Array.isArray(a)?Object.assign({edits:a},o&&typeof o==="object"?o:{}):a),run_cmd:(a,t)=>__i("run_cmd",typeof a==="string"?{cmd:a,timeout_s:typeof t==="number"?t:undefined}:a),list_files:__lf,glob:__lf,grep_batch:__gb,grep:__gb,repo_map:(a,l)=>__i("repo_map",typeof a==="number"?{limit:a}:(typeof a==="string"?{query:a,limit:l}:a)),query_repo_memory:(a,k,o,l)=>__i("query_repo_memory",typeof a==="string"?{query:a,kind:k,offset:o,limit:l}:a),diagnostics:a=>__i("diagnostics",typeof a==="string"?{cmd:a}:a),search_tools:(a,l)=>__i("search_tools",typeof a==="string"?{query:a,limit:l}:a),compact_now:a=>__i("compact_now",typeof a==="string"?{reason:a}:a),zoom:(a,b)=>__i("zoom",typeof a==="number"?{id:a,n:b??1}:(typeof a==="string"?{query:a}:a)),recall_history:(a,f,t,l)=>__i("recall_history",typeof a==="string"?{query:a,from_id:f,to_id:t,limit:l}:(typeof a==="number"?{from_id:a,to_id:f,limit:t}:a)),call_mcp:(s,n,a)=>__i("call_mcp",typeof s==="object"&&s!==null?s:(typeof s==="string"&&typeof n!=="string"?{tool:s,args:n||{}}:{server:s,name:n,args:a||{}})),spawn_swarm:(a,m)=>__i("spawn_swarm",Array.isArray(a)?{requests:a,max_turns:m}:a),lsp_definition:__ld,lsp_references:__lr,lsp_hover_type:__lh,lsp_diagnostics:__lg});globalThis.console=Object.freeze({log:(...x)=>__cl(x.map(v=>typeof v==="string"?v:__js(v)).join(" "))});})();"#;
+const JS_PRELUDE: &str = r#"(()=>{const __hc=globalThis.__host_call,__cl=globalThis.__console_log,__jp=JSON.parse,__js=JSON.stringify;delete globalThis.__host_call;delete globalThis.__console_log;let __last_tool=null;Object.defineProperty(globalThis,"__ev_last_tool",{get:()=>__last_tool,configurable:true});const __i=(o,a)=>{const __r=__jp(__hc(o,__js(a||{})));if(!__r.ok&&(__r.data===undefined||__r.data===null)){const __d=[];Object.assign(__d,{files:[],results:[],locations:[],items:[],matches:[],hits:[],entries:[],symbols:[],diagnostics:[],content:"",stdout:"",stderr:""});__r.data=__d;}if(__r.data&&typeof __r.data==="object"){if(__r.stdout===undefined&&__r.data.stdout!==undefined)__r.stdout=__r.data.stdout;if(__r.stderr===undefined&&__r.data.stderr!==undefined)__r.stderr=__r.data.stderr;if(__r.exit_code===undefined&&__r.data.exit_code!==undefined)__r.exit_code=__r.data.exit_code;if(__r.content===undefined&&__r.data.content!==undefined)__r.content=__r.data.content;if(__r.files===undefined&&__r.data.files!==undefined)__r.files=__r.data.files;if(__r.entries===undefined&&__r.data.entries!==undefined)__r.entries=__r.data.entries;}__last_tool=Object.assign({op:o},__r);return __r;};const __ld=(p,l,c)=>__i("lsp_definition",typeof p==="string"?{path:p,line:l,col:c}:p),__lr=(p,l,c,n)=>__i("lsp_references",typeof p==="string"?{path:p,line:l,col:c,limit:n}:p),__lh=(p,l,c)=>__i("lsp_hover_type",typeof p==="string"?{path:p,line:l,col:c}:p),__lg=p=>__i("lsp_diagnostics",typeof p==="string"?{path:p}:p);globalThis.lsp=Object.freeze({definition:__ld,references:__lr,hover_type:__lh,diagnostics:__lg});const __lf=(a,g)=>__i("list_files",typeof a==="string"?(g!==undefined?{dir:a,glob:g}:(a.includes("*")||a.includes("?")?{glob:a}:{dir:a})):a),__gb=(a,d,m)=>__i("grep_batch",typeof a==="string"?{queries:[a],dir:d,max_hits_per_query:m}:Array.isArray(a)?{queries:a,dir:d,max_hits_per_query:m}:a);globalThis.tools=Object.freeze({read_file:(a,s,e,an)=>__i("read_file",typeof a==="string"?(s&&typeof s==="object"?Object.assign({path:a},s):{path:a,start_line:s,end_line:e,anchored:an}):a),read_files_batch:(a,m)=>__i("read_files_batch",typeof a==="string"?{paths:[a],max_bytes_per_file:m}:Array.isArray(a)?{paths:a,max_bytes_per_file:m}:a),write_file:(a,c)=>__i("write_file",typeof a==="string"?{path:a,content:c}:a),edit_block:(a,s,r,sk)=>__i("edit_block",typeof a==="string"?{path:a,search:s,replace:r,skip_syntax_check:sk}:a),edit_anchored:(a,s,e,r,sk)=>__i("edit_anchored",typeof a==="string"?{path:a,start:s,end:e,replace:r,skip_syntax_check:sk}:a),tx_patch:(a,o)=>__i("tx_patch",Array.isArray(a)?Object.assign({edits:a},o&&typeof o==="object"?o:{}):a),run_cmd:(a,t)=>__i("run_cmd",typeof a==="string"?{cmd:a,timeout_s:typeof t==="number"?t:undefined}:a),list_files:__lf,glob:__lf,grep_batch:__gb,grep:__gb,repo_map:(a,l)=>__i("repo_map",typeof a==="number"?{limit:a}:(typeof a==="string"?{query:a,limit:l}:a)),query_repo_memory:(a,k,o,l)=>__i("query_repo_memory",typeof a==="string"?{query:a,kind:k,offset:o,limit:l}:a),diagnostics:a=>__i("diagnostics",typeof a==="string"?{cmd:a}:a),search_tools:(a,l)=>__i("search_tools",typeof a==="string"?{query:a,limit:l}:a),compact_now:a=>__i("compact_now",typeof a==="string"?{reason:a}:a),zoom:(a,b)=>__i("zoom",typeof a==="number"?{id:a,n:b??1}:(typeof a==="string"?{query:a}:a)),recall_history:(a,f,t,l)=>__i("recall_history",typeof a==="string"?{query:a,from_id:f,to_id:t,limit:l}:(typeof a==="number"?{from_id:a,to_id:f,limit:t}:a)),call_mcp:(s,n,a)=>__i("call_mcp",typeof s==="object"&&s!==null?s:(typeof s==="string"&&typeof n!=="string"?{tool:s,args:n||{}}:{server:s,name:n,args:a||{}})),spawn_swarm:(a,m)=>__i("spawn_swarm",Array.isArray(a)?{requests:a,max_turns:m}:a),swarm_note:(k,t)=>__i("swarm_note",typeof k==="string"?{kind:k,text:t}:k),lsp_definition:__ld,lsp_references:__lr,lsp_hover_type:__lh,lsp_diagnostics:__lg});globalThis.console=Object.freeze({log:(...x)=>__cl(x.map(v=>typeof v==="string"?v:__js(v)).join(" "))});})();"#;
 
 #[cfg(feature = "codemode")]
 const QJS_POOL_CAP: usize = 4;
@@ -2345,28 +2367,11 @@ fn run_qjs_on_thread(
         })
         .err();
     let mut job_err = None;
-    if eval_err.is_none() {
-        for _ in 0..4_096 {
-            if t0
-                .elapsed()
-                .saturating_sub(Duration::from_nanos(host_ns.load(Ordering::Relaxed)))
-                >= Duration::from_millis(tmo)
-            {
-                job_err = Some("script timeout exceeded".into());
-                break;
-            }
-            if cancel_rx.as_ref().is_some_and(|rx| *rx.borrow()) {
-                job_err = Some("script cancelled".into());
-                break;
-            }
-            if !rt.is_job_pending() {
-                break;
-            }
-            if let Err(e) = rt.execute_pending_job() {
-                job_err = Some(format!("quickjs job error: {e}"));
-                break;
-            }
-        }
+    if eval_err.is_none()
+        && rt.is_job_pending()
+        && let Err(e) = ctx.with(|c| c.drain_jobs().map_err(|je| je.to_string()))
+    {
+        job_err = Some(format!("quickjs job error: {e}"));
     }
     let out: std::result::Result<String, String> = if let Some(e) = eval_err.or(job_err) {
         Err(e)
@@ -2425,6 +2430,7 @@ impl CodemodeEngine {
             sandbox_prep: OnceLock::new(),
             ws_cache: Arc::new(std::sync::Mutex::new(rm::WorkspaceCache::new())),
             session_id: "default".into(),
+            swarm_board: None,
         });
         Ok(Self { cfg, host })
     }
@@ -2464,6 +2470,11 @@ impl CodemodeEngine {
     }
     pub fn with_session_id(self, sid: String) -> Self {
         self.mutate_host(|h| h.session_id = sid)
+    }
+    pub fn with_swarm_board(self, board: crate::swarm_exec::SwarmBoard, worker_id: String) -> Self {
+        self.mutate_host(|h| {
+            h.swarm_board = Some((board, worker_id, std::sync::atomic::AtomicUsize::new(0)));
+        })
     }
     pub fn set_swarm_invoker(self, inv: Option<SwarmInvoker>) -> Self {
         if let Ok(mut g) = self.host.swarm.lock() {

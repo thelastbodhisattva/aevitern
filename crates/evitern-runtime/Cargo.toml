@@ -35,7 +35,7 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 
-# rquickjs-sys 0.9.0 ships prebuilt bindings for Linux x64/arm64, macOS arm64/x64,
+# rquickjs-sys 0.15.0 ships prebuilt bindings for Linux x64/arm64, macOS arm64/x64,
 # and Windows x64, but not aarch64-pc-windows-msvc; enable bindgen only there.
 [target.'cfg(all(target_os = "windows", target_arch = "aarch64"))'.dependencies]
-rquickjs = { version = "0.9", features = ["bindgen"], optional = true }
+rquickjs = { version = "0.15", features = ["bindgen"], optional = true }

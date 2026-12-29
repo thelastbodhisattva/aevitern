@@ -5,6 +5,80 @@ use serde_json::Value;
 use std::{collections::*, fs, path::*, sync::Arc, time::Duration};
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
+pub const SWARM_BOARD_MAX_NOTES: usize = 32;
+pub const SWARM_BOARD_MAX_BODY_BYTES: usize = 240;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwarmBoardNote {
+    pub seq: u32,
+    pub author: String,
+    pub kind: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SwarmBoard(Arc<std::sync::Mutex<Vec<SwarmBoardNote>>>);
+
+impl SwarmBoard {
+    pub fn post(
+        &self,
+        author: &str,
+        kind: &str,
+        body: &str,
+        sc: &SecretScrubber,
+    ) -> Option<SwarmBoardNote> {
+        let k = match kind.trim().to_ascii_lowercase().as_str() {
+            "dead_end" | "contract" | "bug" => kind.trim().to_ascii_lowercase(),
+            _ => "note".into(),
+        };
+        let clean = sc.scrub_cow(body);
+        let one_line: String = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+        if one_line.is_empty() {
+            return None;
+        }
+        let end = floor_utf8(&one_line, SWARM_BOARD_MAX_BODY_BYTES);
+        let trimmed = one_line[..end].to_owned();
+        let Ok(mut g) = self.0.lock() else {
+            return None;
+        };
+        if g.len() >= SWARM_BOARD_MAX_NOTES {
+            return None;
+        }
+        let note = SwarmBoardNote {
+            seq: (g.len() + 1) as u32,
+            author: author.to_owned(),
+            kind: k,
+            body: trimmed,
+        };
+        g.push(note.clone());
+        Some(note)
+    }
+
+    pub fn drain_unread(
+        &self,
+        reader: &str,
+        cursor: &std::sync::atomic::AtomicUsize,
+    ) -> Vec<SwarmBoardNote> {
+        let Ok(g) = self.0.lock() else {
+            return Vec::new();
+        };
+        let prev = cursor.load(std::sync::atomic::Ordering::Acquire);
+        if g.len() <= prev {
+            return Vec::new();
+        }
+        cursor.store(g.len(), std::sync::atomic::Ordering::Release);
+        g[prev..]
+            .iter()
+            .filter(|n| n.author != reader)
+            .cloned()
+            .collect()
+    }
+
+    pub fn snapshot(&self) -> Vec<SwarmBoardNote> {
+        self.0.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+}
+
 type FileMap = BTreeMap<String, Vec<u8>>;
 type RunOut = (
     usize,
@@ -43,6 +117,8 @@ pub struct SwarmExecutionOutcome {
     pub cas_commit_id: Option<String>,
     pub spills: u64,
     pub merged_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub board_notes: Vec<SwarmBoardNote>,
 }
 
 struct TmpDir(PathBuf);
@@ -120,6 +196,8 @@ async fn run_worker(
     p: SwarmParentContext,
     req: SubagentRequest,
     meta: (usize, String, usize, bool),
+    board: SwarmBoard,
+    has_peers: bool,
     dl: Option<DeadlineWatch>,
 ) -> RunOut {
     let ((idx, key, max_turns, hermetic), wr) = (meta, req.role.is_write_capable());
@@ -175,6 +253,7 @@ async fn run_worker(
     if !wr && let Some(lp) = &p.ledger_path {
         eng = eng.with_ledger_path(lp.clone());
     }
+    eng = eng.with_swarm_board(board, req.id.clone());
     let eng = Arc::new(eng);
 
     // Tier-2 branch_and_fold: fresh isolated context window + brief + explicit file pointers
@@ -189,7 +268,12 @@ async fn run_worker(
         wp.push_str("none (read-only)");
     }
     let (id, g) = (&req.id, &req.goal);
-    let hdr = format!("[subagent id={id} role={rl} write_paths={wp}]\n{g}");
+    let peer_hint = if has_peers {
+        " peer_board=swarm_note(dead_end|contract|bug)"
+    } else {
+        ""
+    };
+    let hdr = format!("[subagent id={id} role={rl} write_paths={wp}{peer_hint}]\n{g}");
     msgs.push(ChatMessage::new("user", hdr));
 
     let scfg = SessionConfig {
@@ -303,6 +387,8 @@ pub async fn execute_subagent_swarm_hermetic(
     let (mut throttle, mut spill_det) = (AdaptiveSwarmThrottle::new(cap), KvSpillDetector::new());
     let (mut next_i, mut tseq, mut spills) = (0usize, 0usize, 0u64);
     let stagger = WarmupState::propagation_stagger_ms(0);
+    let board = SwarmBoard::default();
+    let has_peers = requests.len() > 1;
     let mut results = BTreeMap::new();
 
     while next_i < requests.len() {
@@ -314,7 +400,7 @@ pub async fn execute_subagent_swarm_hermetic(
         let mut js = tokio::task::JoinSet::new();
         for (wi, dms) in wave {
             let (pc, rc) = (parent.clone(), requests[wi].clone());
-            let (kc, dc) = (key.clone(), dl.cloned());
+            let (kc, bc, dc) = (key.clone(), board.clone(), dl.cloned());
             js.spawn(async move {
                 if dms > 0 {
                     let t = tokio::time::sleep(Duration::from_millis(dms));
@@ -329,7 +415,15 @@ pub async fn execute_subagent_swarm_hermetic(
                         t.await;
                     }
                 }
-                run_worker(pc, rc, (wi, kc, max_turns_per_worker, hermetic), dc).await
+                run_worker(
+                    pc,
+                    rc,
+                    (wi, kc, max_turns_per_worker, hermetic),
+                    bc,
+                    has_peers,
+                    dc,
+                )
+                .await
             });
         }
         while let Some(joined) = js.join_next().await {
@@ -471,6 +565,7 @@ pub async fn execute_subagent_swarm_hermetic(
         cas_commit_id,
         spills,
         merged_files,
+        board_notes: board.snapshot(),
     })
 }
 
@@ -562,6 +657,60 @@ mod tests {
             .await
             .is_err()
         );
+        let _ = fs::remove_dir_all(&tmp);
+        Ok(())
+    }
+
+    #[test]
+    fn swarm_board_bounds_scrubs_and_piggybacks_unread_peer_notes() -> Result<()> {
+        let tmp = std::env::temp_dir().join(format!("ev_sw_board_{}", unique_id()));
+        fs::create_dir_all(&tmp)?;
+        let board = SwarmBoard::default();
+        let sc = SecretScrubber::new()?;
+        let n1 = board.post(
+            "w1",
+            "dead_end",
+            "avoid patch A; token=sk-proj-1234567890abcdef1234567890",
+            &sc,
+        );
+        assert!(n1.is_some());
+        let n1 = n1.as_ref();
+        assert!(n1.is_some_and(|n| n.seq == 1 && n.kind == "dead_end"));
+        assert!(n1.is_some_and(|n| !n.body.contains("sk-proj-1234567890")));
+
+        // Sibling worker w2 receives w1's note on its next tool call, then not again.
+        let eng2 = CodemodeEngine::new(
+            CodemodeConfig::for_solver(tmp.clone(), false),
+            McpRegistry::new(64_000)?,
+        )?
+        .with_swarm_board(board.clone(), "w2".into());
+        let r1 = eng2.dispatch_host_op("list_files", &serde_json::json!({}), None)?;
+        let notes1 = r1.get("swarm_notes").and_then(Value::as_array);
+        assert_eq!(notes1.map(Vec::len), Some(1));
+        let r2 = eng2.dispatch_host_op("list_files", &serde_json::json!({}), None)?;
+        assert!(r2.get("swarm_notes").is_none());
+
+        // Worker w2 posts via swarm_note; w1 sees it, w2 does not see its own note.
+        let posted = eng2.dispatch_host_op(
+            "swarm_note",
+            &serde_json::json!({"kind": "contract", "text": "keep Foo::bar signature"}),
+            None,
+        )?;
+        assert_eq!(
+            posted.pointer("/data/posted").and_then(Value::as_bool),
+            Some(true)
+        );
+        let cur1 = std::sync::atomic::AtomicUsize::new(0);
+        let u1 = board.drain_unread("w1", &cur1);
+        assert_eq!(u1.len(), 1);
+        assert_eq!(u1[0].author, "w2");
+        assert_eq!(u1[0].kind, "contract");
+
+        // Cap at SWARM_BOARD_MAX_NOTES
+        for i in 0..40 {
+            let _ = board.post("w3", "bug", &format!("note {i}"), &sc);
+        }
+        assert_eq!(board.snapshot().len(), SWARM_BOARD_MAX_NOTES);
         let _ = fs::remove_dir_all(&tmp);
         Ok(())
     }

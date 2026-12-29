@@ -298,6 +298,7 @@ pub(crate) struct HudTelemetry {
     pub(crate) at_completions: Vec<String>,
     pub(crate) at_selected: usize,
     pub(crate) optchat_badge: Option<&'static str>,
+    pub(crate) pending_dream: bool,
 }
 
 impl HudTelemetry {
@@ -349,6 +350,7 @@ impl HudTelemetry {
             pending_prompt: None,
             steering_queue: Vec::new(),
             pending_compact: false,
+            pending_dream: false,
             pending_verify: None,
             pending_undo: false,
             pending_fork: None,
@@ -1148,19 +1150,24 @@ impl HudTelemetry {
                     self.push_log(w);
                 }
             }
-            "/dream" => match mem.clone().start_dream(now_unix_secs(), 300).and_then(|d| {
-                l.materialize_memory_snapshot().and_then(|(h, v)| {
+            "/dream" => match mem.clone().start_dream(now_unix_secs(), 300) {
+                Ok(d) if resolve_scout_binding(cfg).is_some() => {
+                    *mem = d;
+                    self.pending_dream = true;
+                    self.push_log("[/dream] started background system1 consolidation");
+                }
+                Ok(d) => match l.materialize_memory_snapshot().and_then(|(h, v)| {
                     d.stage_next_snapshot(
-                        h.clone(),
+                        h,
                         render_frozen_memory_with_docs(&v, &self.repo_root, FROZEN_DOC_MAX_BYTES),
                     )
-                    .map(|s| (s, h))
-                })
-            }) {
-                Ok((s, _)) => {
-                    *mem = s;
-                    self.push_log("[/dream] staged snapshot for next epoch");
-                }
+                }) {
+                    Ok(s) => {
+                        *mem = s;
+                        self.push_log("[/dream] staged snapshot for next epoch");
+                    }
+                    Err(e) => self.push_log(format!("[/dream] {e}")),
+                },
                 Err(e) => self.push_log(format!("[/dream] {e}")),
             },
             "/memory" => match l.materialize_memory_snapshot() {
@@ -1772,6 +1779,7 @@ enum TurnEvent {
         target_epoch: u64,
         result: std::result::Result<String, String>,
     },
+    DreamDone(std::result::Result<String, String>),
 }
 
 pub(crate) type ToolStartCb = Arc<dyn Fn(usize, usize, &str, &str) + Send + Sync>;
@@ -3429,6 +3437,35 @@ fn spawn_shadow_compaction(
     });
 }
 
+fn spawn_dream_consolidation(
+    cfg: &Config,
+    live: &LiveSession,
+    l: &DurableStepLedger,
+    tx: &tokio::sync::mpsc::UnboundedSender<TurnEvent>,
+) {
+    let Some((prov, role, key)) = resolve_scout_binding(cfg) else {
+        return;
+    };
+    let active = l.active_memory_entries().unwrap_or_default();
+    let tail: Vec<(String, String)> = live
+        .messages
+        .iter()
+        .skip(1)
+        .map(|m| (m.role.clone(), m.content.clone()))
+        .collect();
+    let prompt = DurableStepLedger::build_dream_consolidation_prompt(&active, &tail);
+    let (tr, tx_c) = (live.transport.clone(), tx.clone());
+    tokio::spawn(async move {
+        let req = LlmRequest::auto(vec![ChatMessage::new("user", prompt)], false);
+        let result = tr
+            .send(&prov, &role, key.as_deref(), &req, None)
+            .await
+            .map(|r| r.text)
+            .map_err(|e| e.to_string());
+        let _ = tx_c.send(TurnEvent::DreamDone(result));
+    });
+}
+
 impl LiveSession {
     pub(crate) fn build_swarm_invoker(
         &self,
@@ -3724,6 +3761,9 @@ async fn event_loop<B: Backend>(
                 |r| format!("[pin_rule {id}] {r}"),
             ));
         }
+        if std::mem::take(&mut hud.pending_dream) {
+            spawn_dream_consolidation(cfg, live, l, &tx);
+        }
         let mut pending_evs: Vec<TurnEvent> = carry_ev.take().into_iter().collect();
         while let Ok(ev) = rx.try_recv() {
             pending_evs.push(ev);
@@ -3822,6 +3862,33 @@ async fn event_loop<B: Backend>(
                             live.shadow_optchat.fail_or_cancel(target_epoch);
                             hud.optchat_badge = None;
                         }
+                    }
+                    hud.dirty = true;
+                }
+                TurnEvent::DreamDone(res) => {
+                    let applied = match &res {
+                        Ok(ops) => l
+                            .apply_dream_ops(ops, live.env.epoch_id, &live.scrubber)
+                            .unwrap_or(0),
+                        Err(_) => 0,
+                    };
+                    if let Ok((h, v)) = l.materialize_memory_snapshot()
+                        && let Ok(s) = mem.clone().stage_next_snapshot(
+                            h,
+                            render_frozen_memory_with_docs(
+                                &v,
+                                &hud.repo_root,
+                                FROZEN_DOC_MAX_BYTES,
+                            ),
+                        )
+                    {
+                        *mem = s;
+                    }
+                    match res {
+                        Ok(_) => hud.push_log(format!(
+                            "[/dream] applied {applied} op(s); staged for next epoch"
+                        )),
+                        Err(e) => hud.push_log(format!("[/dream] fallback: {e}")),
                     }
                     hud.dirty = true;
                 }

@@ -249,7 +249,7 @@ fn reg_version_1_0_0_and_help_flags_contract() -> Result<()> {
     let ver_s = String::from_utf8_lossy(&ver.stdout);
     assert_eq!(
         ver_s.trim(),
-        "evitern 1.0.0",
+        concat!("evitern ", env!("CARGO_PKG_VERSION")),
         "v1.0.0 gold seal requires `evitern --version` == `evitern 1.0.0`"
     );
 
@@ -257,7 +257,7 @@ fn reg_version_1_0_0_and_help_flags_contract() -> Result<()> {
     assert!(short_v.status.success());
     assert_eq!(
         String::from_utf8_lossy(&short_v.stdout).trim(),
-        "evitern 1.0.0"
+        concat!("evitern ", env!("CARGO_PKG_VERSION"))
     );
 
     let help = Command::new(EVITERN_BIN).arg("--help").output()?;

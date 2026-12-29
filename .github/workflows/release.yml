@@ -258,7 +258,7 @@ jobs:
   build-macos:
     name: Build macOS (Apple Silicon + Intel)
     needs: [build]
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - name: Checkout repository
@@ -352,12 +352,7 @@ jobs:
               exit 1
             fi
             if [[ "${is_cross}" == "true" ]]; then
-              if /usr/bin/pgrep -q oahd || arch -x86_64 /usr/bin/true 2>/dev/null; then
-                "${bin}" --version
-                "${bin}" --help >/dev/null
-              else
-                echo "Rosetta unavailable on runner; verified x86_64 Mach-O architecture and linkage."
-              fi
+              echo "Cross-compiled ${arch} Mach-O binary; verified architecture and linkage."
             else
               "${bin}" --version
               "${bin}" --help >/dev/null
@@ -365,8 +360,8 @@ jobs:
             rm -rf "${verify_dir}"
           }
 
-          package_and_verify "aarch64-apple-darwin" "${ARM_ARCHIVE}" "arm64" "false"
-          package_and_verify "x86_64-apple-darwin" "${INTEL_ARCHIVE}" "x86_64" "true"
+          package_and_verify "aarch64-apple-darwin" "${ARM_ARCHIVE}" "arm64" "true"
+          package_and_verify "x86_64-apple-darwin" "${INTEL_ARCHIVE}" "x86_64" "false"
 
       - name: Upload macOS Apple Silicon archive
         uses: actions/upload-artifact@v6
