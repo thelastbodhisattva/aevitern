@@ -1,0 +1,31 @@
+{
+  "profile": "release",
+  "target": "x86_64-pc-windows-msvc",
+  "benchmark": "bench_v120_hotpaths",
+  "before": {
+    "glob_50k_us": 37408,
+    "est_2k_us": 45783,
+    "rew_q_200_us": 32507,
+    "pem_64k_us": 309,
+    "sym_q_200_us": 6564,
+    "cas_q_200_us": 3267,
+    "db_after_gc_bytes": 888832,
+    "binary_bytes": 5249536,
+    "cold_start_min_ms": 8.88,
+    "cold_start_med_ms": 9.05,
+    "prod_rust_loc": 26998
+  },
+  "after": {
+    "glob_50k_us": 2889,
+    "est_2k_us": 3898,
+    "rew_q_200_us": 3681,
+    "pem_64k_us": 661,
+    "sym_q_200_us": 6826,
+    "cas_q_200_us": 3441,
+    "db_after_gc_bytes": 974848,
+    "binary_bytes": 5251584,
+    "cold_start_min_ms": 8.67,
+    "cold_start_med_ms": 9.06,
+    "prod_rust_loc": 26996
+  }
+}

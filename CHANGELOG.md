@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added a bounded 32-entry `STAGE_A_CACHE` keyed by canonical repo path, `git rev-parse HEAD`, working-tree snapshot hash, and command (`VerdictCacheSoundness.tla` verified in TLC).
 - **Four New Formal TLA+ Specifications (`specs/tla/`):**
   - Added `VerdictCacheSoundness`, `CasDiskTwoPhaseCommitAndRewind`, `MultiClientSessionAndCancellation`, and `WireProtocolSecurityAndCacheKeySoundness`, bringing formal coverage to **19 specs / 25/25 TLC runs** (`570,729` generated / `106,412` distinct states, `0` violations).
+- **v1.2.0 Research Paper, Reproducible 300-DPI Figures & Telemetry Archive:**
+  - Published [`docs/aevitern-v120-research-paper.md`](docs/aevitern-v120-research-paper.md), [`docs/aevitern-v120-research-paper.pdf`](docs/aevitern-v120-research-paper.pdf) ([Typst source](docs/aevitern-v120-research-paper.typ)), [`docs/security-audit-v120.md`](docs/security-audit-v120.md), `scripts/plot_v120_paper_figures.py`, and archived raw telemetry in `results/v120/`.
 
 ### Changed
 - **Hot-Path Performance (`crates/evitern-core/src/lib.rs`, `ledger.rs`, `crates/evitern-runtime/src/transport.rs`, `crates/evitern-cli/src/tui.rs`):**

@@ -160,14 +160,11 @@ url = "https://mcp.example.com/rpc"
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    UI["TUI / CLI / ACP / Daemon (evitern-cli)"] --> ENGINE["SessionEngine + OptChat v2 + Frozen Prefix"]
-    ENGINE --> TRANSPORT["Tri-Provider LlmTransport (OpenAI / Anthropic / Gemini)"]
-    TRANSPORT --> TOOLS["9+1 Native Wire Tools + QuickJS CodeMode + LSP + Sandbox"]
-    TOOLS --> LEDGER["SQLite WAL + BLAKE3 CAS + recall_history (evitern-core)"]
-    LEDGER --> VERIFY["Polyglot Two-Stage Verifier (Stage A Tests -> Stage B Invariant Review)"]
-```
+<p align="center">
+  <img src="figures/aevitern-architecture.gif" alt="Animated aevitern v1.2.0 architecture walkthrough: Frozen KV Prefix, OptChat v2 Shadow Sawtooth, 9+1 Parallel Tools + QuickJS CodeMode + SwarmBoard, and OS Sandbox + SQLite WAL + BLAKE3 CAS + Two-Stage Verifier" width="100%" />
+  <br />
+  <sub><em>4-stage architecture walkthrough: (1) Frozen Prefix &amp; 100% <code>B=128</code> KV reuse, (2) <code>OptChat v2</code> non-blocking shadow swap &amp; lossless <code>recall_history</code>, (3) 9+1 parallel wire tools, lazy QuickJS <code>CodeMode</code> &amp; <code>SwarmBoard</code>, and (4) OS sandbox, SQLite WAL + BLAKE3 CAS &amp; Two-Stage Verifier. <a href="figures/aevitern-architecture.mp4">60fps HD MP4</a> · <a href="scripts/render_architecture_animation.py">Generator script</a></em></sub>
+</p>
 
 ### Workspace Crates
 
@@ -179,7 +176,7 @@ flowchart LR
 
 ### Key Engineering Mechanisms
 
-- **Frozen Prefix & Tri-Provider KV Parity (`kv_cache.rs`, `transport.rs`, `thinking.rs`):** Serializes prompts as `[tools][system][frozen_memory_view][conversation_tail]` under `PrefixInvarianceGuard` and `IncrementalPrefixHasher` (`119 ns`, `0` allocs). Preserves `thinking`/`redacted_thinking` blocks across prior Anthropic turns (4-slot `cache_control`, opt-in `ttl: "1h"`, adaptive thinking, matching keep-alive payloads), round-trips OpenAI `/v1/responses` `encrypted_content` with flat tool schemas, and round-trips Native Gemini `cachedContent` + `thoughtSignature`.
+- **Frozen Prefix & Tri-Provider KV Parity (`kv_cache.rs`, `transport.rs`, `thinking.rs`):** Serializes prompts as `[tools][system][frozen_memory_view][conversation_tail]` under `PrefixInvarianceGuard` and `blake3::Hasher` (`hash_hdr` / `feed_blk`). Preserves `thinking`/`redacted_thinking` blocks across prior Anthropic turns (4-slot `cache_control`, opt-in `ttl: "1h"`, adaptive thinking, matching keep-alive payloads), round-trips OpenAI `/v1/responses` `encrypted_content` with flat tool schemas, and round-trips Native Gemini `cachedContent` + `thoughtSignature`.
 - **OptChat v2 Endless Session & Background `/dream` Consolidation (`optchat.rs`, `ledger.rs`, `session_engine.rs`, `tui.rs`):** Distills older turns in the background at `70%` context (`ShadowCompactionFsm`) via `resolve_scout_binding` (`system1 -> worker -> coordinator`) without mutating the hot KV prefix. Swaps in `0 ms` at `85%` or `/compact` while preserving concurrent tail turns, falls back to Tier-1 zero-LLM deterministic folding (`fold_stale_tool_messages`) when needed, and exposes read-only `recall_history` for secret-scrubbed SQLite transcript zoom. `/dream` runs an out-of-band `roles.system1` state-machine consolidation pass (`KNOWN -> TOOLS -> PATTERN -> OP`: `NEW`, `UPDATE`, `FORGET`, `LEAVE` with anti-hedging filtering) that writes `MemoryAction::{Promote, Consolidate, Tombstone}` to SQLite and stages `MemoryEpochState::SwapReady` with `0%` mid-epoch KV drift.
 - **Polyglot Editing, LSP Deltas, `CodeMode`, and `SwarmBoard` (`patch_tx.rs`, `tools.rs`, `codemode.rs`, `lsp_client.rs`, `swarm_exec.rs`):** Atomic multi-file `tx_patch` v2 handles `create|modify|delete|rename`, CRLF preservation, minimum-common-indent rebasing, bottom-to-top hunk splicing, `scope::name` symbol selectors, and net-new LSP 3.17 diagnostic deltas (`rust-analyzer`, `gopls`, `basedpyright`/`pyright`, `vtsls`/`typescript-language-server`, `clangd`, `jdtls`, `blood lsp`). `codemode` runs behind lazy `OnceLock` QuickJS workers sharing the same Rust `HostCtx` primitives. Concurrent wave workers share dead ends and cross-file contracts mid-wave through an in-process bounded `SwarmBoard` (`tools.swarm_note(dead_end|contract|bug|note)`, `<= 32` scrubbed `240 B` notes/wave) piggybacked onto the tail of unread sibling tool results (`0` extra chat turns, `0%` KV-prefix drift).
 - **Crash-Durable Ledger & Safe-by-Default Sandbox (`ledger.rs`, `sandbox.rs`, `process.rs`):** Single-commit SQLite WAL with `Safe` vs. `Unsafe -> Uncertain` replay guards, BLAKE3 CAS commits + baseline tombstones (`Ctrl-Z` greenfield undo), `ApprovalMode::WorkspaceWrite` default, credential-store read denies, destructive/network command escalation checks, Linux Landlock user-toolchain allowlists + seccomp BPF, macOS Seatbelt profiles, and Windows Job Objects.
@@ -230,77 +227,24 @@ flowchart LR
 
 ## Benchmarks and Live Verification
 
-### 1. Live `subq-savant-1.5` Verification (4M Ladder, 5-Phase `--resume`, Swarm & Release Hotpaths)
-
-Run on the compiled Windows x64 release binary (`target/release/evitern.exe`, `5,251,584 B`, `8.67 ms` min / `9.06 ms` median `--version`, `50.62 ms` TTFI) against `https://api.subq.ai/v1`:
-
-- **5-Phase `--hermetic` `--resume latest` Coding Run (13-File Rust+Blood Repo):** **`10/10` hidden oracle PASS** in `25` turns (`126.89 s`, `0` tool errors, `0` disk redactions, `0` `.env` leaks). Aggregate warm KV hit: **`94.33%`**; warm turns at 36K–45K context hit **`98.90%–99.02%`** with `100%` 128-token block retention across every `--resume` boundary.
-- **Aevitern Swarm Run (3 Chained Waves, `--hermetic`):** **`10/10` hidden oracle PASS** in `35` turns (`14` `spawn_agent` calls, `0` swarm spills, `0` disk redactions, `0` `.env` leaks).
-- **Release Hot-Path Microbenchmarks (`bench_v120_hotpaths`, `--release`):** `glob_50k_us` `37,408 µs -> 2,889 µs` (**12.95x faster**), `est_2k_us` `45,783 µs -> 3,898 µs` (**11.75x faster**), `rew_q_200_us` `32,507 µs -> 3,681 µs` (**8.83x faster**).
-- **4M-Context Streaming Scaling Ladder (`T0 cached_tokens = 0` verified on every tier, `0` spills):**
-
-| Tier | Actual Prompt Tokens | T0 Cold Cached | Warm KV Hit % | Cold -> Warm TTFT (ms) | TTFT Speedup | Unbuffered Decode TPS | Spills | Counterfactual KV Savings |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `250K` | `241,944` | `0` | `99.94%` | `6,343.31 -> 2,741.60` | `2.31x` | `832.5` | `0` | `67.30%–68.83%` |
-| `1.0M` | `983,868` | `0` | `99.99%` | `34,039.07 -> 3,833.09` | `8.88x` | `582.1` | `0` | `67.46%–68.97%` |
-| `2.0M` | `1,967,369` | `0` | `99.99%` | `68,490.71 -> 6,864.93` | `9.98x` | `284.1` | `0` | `67.48%–68.98%` |
-| `3.7M` | `3,643,013` | `0` | **`100.00%`** | `120,451.39 -> 11,023.37` | **`10.93x`** | `429.5` | `0` | `67.49%–68.99%` |
-| `4.3M` ceiling | `~4,310,000` | `HTTP 400` | n/a | `9,184.03` (reject) | n/a | n/a | n/a | `context_length_exceeded` (`4,194,304` window) |
-
-### 2. `v1.0.0` Live Polyglot, Hidden-Oracle & Endless-Session Verification (`subq-savant-1.4`)
-
-Run on the compiled `v1.0.0` Windows release binary (`target/release/evitern.exe`, `10.96 ms` median `--version`, `50.12 ms` TTFI) over `native-tokio` TLS against `https://api.subq.ai/v1`:
-
-- **Unseen 4-Language Smoke Suite (Rust, Python, JS/Node, Go):** **`4/4` PASS** in `1m 45s` (`21.2 s–28.2 s`/task), with all agent-authored unit tests preserved on disk.
-- **Hard Multi-File & Chained `--resume latest` Polyglot Suite:** **`4/4` PASS** in `5m 10s` (`0` disk redactions, `0` `.env` leaks, `0` QuickJS errors):
-  - `rust_refactor` (`112.0 s`): 4-file Rust crate refactor (`tx_patch` create `src/optimizer.rs`, CRLF replace `src/legacy_eval.rs -> src/eval.rs`, 40-char underscore identifier intact, `cargo test` PASS).
-  - `python_pkg` (`58.2 s`): 5-file Python package with decorators, nested f-strings, decoy `.env` (`env_leaked = false`), 2 interacting cross-file bugs, `python -m unittest -v` PASS.
-  - `node_esm` (`55.4 s`): 4-file Node ESM microservice with regex and nested template literals, sliding-window rate limiter fix, `node --test` PASS.
-  - `go_endless_resume` (`78.3 s`): Multi-package Go repo + 35 KB spec across 2 chained turns via `--resume latest`, `go test -v ./...` PASS.
-- **Heavy 12-File Rust 3-Phase `--resume latest` Hidden-Oracle Run (`--hermetic`):** **`8/8` PASS** (`21` turns, `115.05 s`, `50.12 ms` TTFI, `0` tool errors, `0` disk redactions, `0` `.env` leaks, `82.72%` warm KV hit peaking at `99.11%`, `63.97%–70.70%` counterfactual KV savings, `$0.00` actual spend).
-
-### 3. `v1.0.0` Live 4M-Context Streaming Scaling Ladder (`100K` to `3.7M` + `4.3M` Ceiling)
-
-Chunk-salted live streaming turns (`stream: true`, `T0 cached_tokens = 0` verified on every tier) against `https://api.subq.ai/v1` (`subq-savant-1.4`) with `65 s` rate-limit cooldowns at `2.0M` and `3.7M`:
-
-| Tier | Actual Prompt Tokens | T0 Cold Cached | Warm KV Hit % | Cold -> Warm TTFT (ms) | TTFT Speedup | Unbuffered Decode TPS | Spills | Counterfactual KV Savings |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `100K` | `99,567` | `0` | `99.83%` | `6,574.56 -> 3,568.41` | `1.84x` | `234.1–553.8` | `0` | `66.88%–68.48%` |
-| `250K` | `249,455` | `0` | `99.95%` | `6,717.13 -> 3,507.06` | `1.92x` | `1,026.5` | `0` | `67.22%–68.76%` |
-| `500K` | `495,592` | `0` | `99.97%` | `13,078.82 -> 9,121.94` | `1.43x` | `95.4` | `0` | `67.35%–68.87%` |
-| `1.0M` | `894,776` | `0` | `99.98%` | `28,842.28 -> 6,484.20` | `4.45x` | `91.7` | `0` | `67.43%–68.94%` |
-| `2.0M` | `1,998,639` | `0` | `99.99%` | `49,199.59 -> 11,313.37` | `4.35x` | *(single-chunk SSE)* | `0` | `67.47%–68.97%` |
-| `3.7M` | `3,699,810` | `0` | **`100.00%`** | `94,227.52 -> 21,136.15` | **`4.46x`** | **`443.5`** (`474.2` / `412.8`) | `0` | **`67.48%–68.99%`** |
-| `4.3M` ceiling | `~4,310,000` | `HTTP 400` | n/a | `12,817.80` (reject) | n/a | n/a | n/a | `context_length_exceeded` (`4,194,304` window) |
-
-### 4. `v1.0.0` Hermetic Pure-Go Multi-SWE-bench Audit (`N=12`, Zero-Cheating)
-
-Evaluated across the 12 pure-Go `ByteDance-Seed/Multi-SWE-bench` tasks (`grpc/grpc-go`, `zeromicro/go-zero`, `cli/cli`) under `--hermetic`, `GOPROXY=off`, scrubbed prompts, independent hidden-oracle grading, and `.bundle` forensic audits:
-
-- **Forensic Hygiene:** **`12/12` PASS** (`0` unblocked outbound egress, `0` secret leaks, `12/12` valid `.bundle` audit chains).
-- **KV Cache & Cost (`6,959,074` prompt tokens, `235` turns):** **`88.72%`** overall KV, **`89.19%`** mean warm KV, **`97.23%`** `B = 128` KV, **`67.89%–75.84%`** counterfactual KV savings (`$0.00` actual spend).
-- **Oracle Solve Rate:** **`1/6` Partition-A / `1/12` Pooled** (`cli__cli-9938` PASS in `8` turns / `94.25 s` with `1/1` F2P and `38/38` P2P). Compared to `v0.9.0`'s archived `4/6` Partition-A solo run, `v1.0.0` intentionally removed SWE-specific file pre-loaders (anti-benchmaxxing), and `subq-savant-1.4` spent 6–10 turns per task probing `GOMODCACHE` and `.git` history against `--hermetic` `EGRESS_BLOCKED` guards, leaving `7/12` tasks with empty patches at `MaxTurns (24)` or `DeadlineReached`.
-
-### 5. Audited `v0.6.0` Ultra-Long Context KV-Cache Study (Up to `3.76M` Live Tokens)
-
-Run over `26m 28s` (`1,588.32 s`) with chunk-level per-run nonce salting (`cached_tokens = 0` on `10/10` Turn-0 calls) and an append-only per-turn SHA-256 wire trace ([`live_subq_4m_full_bench.json`](results/v060/live_subq_4m_full_bench.json)). Independently certified `LEGIT / VERIFIED` by Gemini 4 Carbon High (`0.00` recomputation drift, `47/47` unique `text_sha256` digests).
+Unified color-coded compilation across `v0.4.0` (**Amber**), `v0.6.0` (**Blue**), `v1.0.0` (**Violet**), and `v1.2.0` (**Emerald**). Every curve, bar, and table cell reads directly from version-controlled live telemetry ([`results/v040/`](results/v040/), [`results/v060/`](results/v060/), [`results/v100/`](results/v100/), [`results/v120/`](results/v120/)) via [`scripts/plot_cross_version_benchmarks.py`](scripts/plot_cross_version_benchmarks.py) with `T0 cached_tokens = 0` verified on every scaling tier and `0` synthetic numbers.
 
 <p align="center">
-  <img src="figures/v060_phase1_20turn_trajectory.png" alt="Phase 1 20-turn chunk-salted full-repo stress session (6.30M tokens, 99.48% warm KV hit, 100.0% B=128 prefill efficiency, 0 spills)" width="49%" />
-  <img src="figures/v060_phase3_ultralong_scaling.png" alt="Phase 3 progressive ultra-long context scaling ladder up to 3.76M live tokens (99.61%-99.99% warm KV hit, 5.50x TTFT speedup, 0 spills)" width="49%" />
+  <img src="figures/benchmarks_cross_version_kv_scaling.png" alt="Cross-version 4M-context KV-cache hit rate and Cold-to-Warm TTFT speedup compilation across v0.4.0 (Amber), v0.6.0 (Blue), v1.0.0 (Violet), and v1.2.0 (Emerald)" width="49%" />
+  <img src="figures/benchmarks_cross_version_agent_and_speed.png" alt="Cross-version hermetic --resume coding trajectory and verification/speed progression across v0.4.0, v0.6.0, v1.0.0, and v1.2.0" width="49%" />
 </p>
 
-- **Phase 1 (20-Turn Full-Repo Stress, `28` Repository Files):** **`6,302,277`** cumulative prompt tokens (`45 s` idle pause): **`99.48%`** raw warm KV hit (`99.61%` post-pause), **`100.00%`** `B = 128` prefill efficiency, **`0` spills**, **`0` prefix drift**.
-- **Phase 3 (Progressive Scaling Ladder up to `3,758,740` Live Tokens):** **`99.61%–99.99%`** warm KV hit, **`100.0%`** `B = 128` efficiency, **`0` spills**, **`5.50x` TTFT speedup** (`98.81 s -> 17.95 s` at `3.76M` tokens), and `context_length_exceeded` handling at the `4,194,304` ceiling.
+| Release (Color) | Live Workload & Model | Peak Context | Warm KV Hit % | Peak TTFT Speedup | Oracle & Hygiene | Key Verified Result |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| **`v1.2.0`** *(Emerald)* | 5-phase `--hermetic` `--resume`, 3-wave Swarm, 4M ladder (`subq-savant-1.5`) | **`3,643,013`** | 4M ladder: **`99.94%–99.9965%`**; `--resume`: **`94.16%`** overall / **`94.33%`** warm; 3-wave Swarm bench: **`95.42%`** / **`95.55%`** | **`10.93x`** (`120.5 s -> 11.0 s`) | **`10/10`** coding + **`10/10`** 3-wave (`0` spills, `0` leaks) | `100%` prior `B=128` block retention across `--resume`; **`12.95x`** glob, **`11.75x`** token est, **`8.83x`** rewind |
+| **`v1.0.0`** *(Violet)* | 4-lang polyglot, 3-phase `--resume`, 4M ladder, `N=12` Go SWE (`subq-savant-1.4`) | **`3,699,810`** | **`99.83%–100.00%`** (`82.72%` 3-phase) | **`4.46x`** (`94.2 s -> 21.1 s`) | **`4/4`** smoke, **`4/4`** hard, **`8/8`** `--resume`, **`12/12`** SWE hygiene | `OptChat v2` + unified `SessionEngine` + `tx_patch` v2; `cli__cli-9938` PASS without pre-loaders |
+| **`v0.6.0`** *(Blue)* | 20-turn 6.30M stress, autonomous patch, 4M ladder (`subq-savant-1.4-free`) | **`3,758,740`** | **`99.61%–99.99%`** (`99.48%` 20-turn) | **`5.50x`** (`98.8 s -> 18.0 s`) | `LEGIT / VERIFIED` (`47/47` SHA-256, `0` spills) | `100.00%` `B=128` efficiency across `45 s` idle pause; `3.29x` live gzip compression |
+| **`v0.4.0`** *(Amber)* | 5-model heavy gauntlet (`5.1M` tokens), 3-way cost hillclimb | `~5.1M` cum. | **`98.81%–99.73%`** | `728.6x` prefix hash (`119 ns`) | **`16/16`** gauntlet, **`8/8`** hillclimb (`0` spills) | **`-87.10%`** `$/pass` (`$0.003494`/pass) and **`-99.62%`** deferred MCP wire bytes |
 
-<details>
-<summary><strong>Archived <code>v0.4.0</code> Multi-Model Gauntlet, Cost Hillclimb & Hot-Path Microbenchmarks</strong></summary>
-
-- **Three-Way Cost-Per-Success Hillclimb ([`live_cost_per_success.json`](results/v040/final/live_cost_per_success.json)):** `8/8` pass at `$0.003494`/success and `75.8 KiB`/success (`-49.41%` vs. frozen-KV `v0.3.0`, `-87.10%` vs. naive uncached frontier).
-- **Five-Model Heavy Gauntlet ([`live_heavy_5model_gauntlet.json`](results/v040/final/live_heavy_5model_gauntlet.json)):** `~5.1M` live prompt tokens across `jev-1.14`, `deepseek-v4.1-flash`, `glm-5.3-flash`, `subq-savant-1.4-free`, and `muse-ember-1.1`: `16/16` deterministic accuracy, `98.81%–99.73%` warm KV hit, `0` spills.
-- **Hot-Path Microbenchmarks (Linux x64 WSL2, [`hotpath_linux_wsl2.json`](results/v040/linux_wsl2/hotpath_linux_wsl2.json)):** `prefix_sha256_16k_incremental_buf` **`119 ns`** (`0` allocs, `728.6x` vs. v0.1.0), `mcp_bm25_search_refs_into_256` **`2.78 µs`** (`0` allocs, `458x`), `scrubber_clean_64k_cow` **`92.64 µs`** (`0` allocs, `4.65x`), `sse_frame_1000_events` **`52.11 µs`** (`2` allocs, `1,613x` less heap), `tui_hud_dirty_skip_120x40` **`29 ns`** (`0` allocs), deferred MCP schema **`234 B`** (`-99.62%` wire bytes).
-
-</details>
+- **`v1.2.0` (Emerald):** Stage 1 (`5,251,584 B`, SHA-256 `6bd617e1...`) lossless `--resume` cuts 5-phase turns from `49` to `25` (`126.89 s`, `94.16%` overall / `94.33%` warm, `98.90%–99.02%` on late 36K–45K turns); refreshed 3-wave Swarm bench on `6bd617e1...` passes `10/10` in `151.32 s` (`95.42%` overall / `95.55%` warm, `0` spills; model solved directly with `swarm_calls = 0`, whereas the earlier pre-fix run exercised `14` `spawn_agent` calls at `89.26%`/`89.40%`); Stage 2 4M ladder (`5,244,928 B`, SHA-256 `ab102c2b...`, 1 cold + 3 warm/tier, single trial) holds `99.94%–99.9965%` (`100.00%` rounded) up to `3.64M` tokens (`HTTP 400` at `4,194,304`). Reproducible via [`scripts/bench_subq_v15_4m.py`](scripts/bench_subq_v15_4m.py).
+- **`v1.0.0` (Violet):** Passes `4/4` unseen polyglot smoke (Rust, Python, Node, Go), `4/4` multi-file stress, `8/8` 3-phase `--hermetic` `--resume` (`115.05 s`), and `12/12` zero-cheating Pure-Go Multi-SWE-bench forensic hygiene (`6.96M` tokens, `97.23%` `B=128` KV).
+- **`v0.6.0` (Blue):** Independently audited over `26m 28s` (`1,588.32 s`, `0.00` recomputation drift), sustaining `99.48%` raw warm KV across 20 full-repo turns (`6.30M` tokens) and `99.61%–99.99%` up to `3.76M` live tokens.
+- **`v0.4.0` (Amber):** Established the frozen-KV baseline across five live models (`jev-1.14`, `deepseek-v4.1-flash`, `glm-5.3-flash`, `subq-savant-1.4-free`, `muse-ember-1.1`) and zero-alloc Rust hot paths (`119 ns` incremental SHA-256, `29 ns` dirty-skip TUI HUD).
 
 ---
 
@@ -311,8 +255,8 @@ Run over `26m 28s` (`1,588.32 s`) with chunk-level per-run nonce salting (`cache
 | Static & Anti-Benchmaxxing Judge | **`26,996`** prod LoC (`<= 27,000`), `0` clippy warnings (default & minimal), `0` double locks, `0` hardcoded defaults, `0` `benchmax_hits` | [`scripts/static_judge.py`](scripts/static_judge.py) |
 | Test Suites | **`239/239`** Windows MSVC (`0` failures, `1` ignored micro-benchmark) + **`235/235`** Linux x64 WSL2 (`v1.0.0`) | [`crates/`](crates/) |
 | Release Footprint & Latency | **`5.01 MiB`** (`5,251,584 B`) Win (`8.67 ms` min / `9.06 ms` med `--version`, `50.62 ms` TTFI) / **`4.85 MiB`** (`5,087,024 B`, `1.31 ms` med, `v1.0.0`) Linux | [`Cargo.toml`](Cargo.toml) |
-| TLA+ / TLC Formal Proof | **`19` specs / `25/25` TLC runs** (`570,729` generated / `106,412` distinct states, **`0` violations**), including `VerdictCacheSoundness`, `CasDiskTwoPhaseCommitAndRewind`, `MultiClientSessionAndCancellation`, and `WireProtocolSecurityAndCacheKeySoundness` | [`specs/tla/tlc-results.json`](specs/tla/tlc-results.json) |
-| OS Chaos & Security Hardening | **`5/5`** OS chaos tests (`0` orphan processes), 5-layer security hardening sweep, `RUSTSEC-2026-0709` (`rquickjs 0.15.0`) + `RUSTSEC-2026-0459` (`rusqlite 0.41.1`), `WorkspaceWrite` default + credential read/write denies | [`crates/evitern-cli/tests/chaos_suite.rs`](crates/evitern-cli/tests/chaos_suite.rs), [`docs/security-audit-v040.md`](docs/security-audit-v040.md) |
+| Bounded Model Checking (TLA+ / TLC) | **`19` specs / `25/25` TLC runs** (`570,729` generated / `106,412` distinct abstract states, **`0` violations** across finite bounds) | [`specs/tla/tlc-results.json`](specs/tla/tlc-results.json) |
+| OS Chaos & Security Hardening | **`5/5`** OS chaos tests (`0` orphan processes), 5-layer security hardening sweep, `RUSTSEC-2026-0709` (`rquickjs 0.15.0`) + `RUSTSEC-2026-0459` (`rusqlite 0.41.1`), `WorkspaceWrite` default + credential read/write denies | [`crates/evitern-cli/tests/chaos_suite.rs`](crates/evitern-cli/tests/chaos_suite.rs), [`docs/security-audit-v120.md`](docs/security-audit-v120.md), [`docs/security-audit-v040.md`](docs/security-audit-v040.md) |
 
 Run the full local verification suite:
 
@@ -328,6 +272,13 @@ python3 scripts/static_judge.py
 
 ## Research Papers and Documentation
 
+- **Aevitern KV-Cache Architecture Deep Dive (Prefix Invariance, Tri-Provider Wire Parity & Empirical Analysis):**
+  - [Markdown Edition (`docs/aevitern-kv-cache-architecture-deep-dive.md`)](docs/aevitern-kv-cache-architecture-deep-dive.md)
+  - [PDF Edition (`docs/aevitern-kv-cache-architecture-deep-dive.pdf`)](docs/aevitern-kv-cache-architecture-deep-dive.pdf) ([Typst source](docs/aevitern-kv-cache-architecture-deep-dive.typ))
+- **v1.2.0 Systems Hardening, Formal Proof & `subq-savant-1.5` 3.64M-Token Research Paper:**
+  - [Markdown Edition (`docs/aevitern-v120-research-paper.md`)](docs/aevitern-v120-research-paper.md)
+  - [PDF Edition (`docs/aevitern-v120-research-paper.pdf`)](docs/aevitern-v120-research-paper.pdf) ([Typst source](docs/aevitern-v120-research-paper.typ))
+  - [v1.2.0 Full-Stack 5-Layer Security Audit](docs/security-audit-v120.md)
 - **v1.0.0 Architecture & Cross-Version Comparative Research Paper:** [Markdown Edition (`docs/aevitern-v100-architecture-research-paper.md`)](docs/aevitern-v100-architecture-research-paper.md)
 - **v0.6.0 Ultra-Long Context KV-Cache Research Paper (`LEGIT / VERIFIED` by Gemini 4 Carbon High):**
   - [Markdown Edition (`docs/aevitern-v060-kv-cache-research-paper.md`)](docs/aevitern-v060-kv-cache-research-paper.md)
