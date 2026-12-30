@@ -233,31 +233,26 @@ impl SecretScrubber {
                     (i, safe_floor) = (e, e);
                     continue;
                 }
-                if (5..=8).contains(&tlen) && end < len {
-                    let nx = b[end];
-                    match c | 32 {
-                        b'b' if nx.is_ascii_whitespace()
-                            && (tok.eq_ignore_ascii_case(b"bearer")
-                                || tok.eq_ignore_ascii_case(b"basic")) =>
-                        {
-                            if let Some(e) = match_auth(b, end) {
-                                push_red(&mut out, input, &mut last, i, e);
-                                (i, safe_floor) = (e, e);
-                                continue;
-                            }
-                        }
-                        b'a' | b'p' | b's' | b't'
-                            if matches!(nx, b':' | b'=' | b' ' | b'\t' | b'"' | b'\'' | b'\\')
-                                && is_kv(tok) =>
-                        {
-                            if let Some(e) = match_kv(b, end) {
-                                push_red(&mut out, input, &mut last, i, e);
-                                (i, safe_floor) = (e, e);
-                                continue;
-                            }
-                        }
-                        _ => {}
-                    }
+                if (5..=8).contains(&tlen)
+                    && end < len
+                    && (c | 32) == b'b'
+                    && b[end].is_ascii_whitespace()
+                    && (tok.eq_ignore_ascii_case(b"bearer") || tok.eq_ignore_ascii_case(b"basic"))
+                    && let Some(e) = match_auth(b, end)
+                {
+                    push_red(&mut out, input, &mut last, i, e);
+                    (i, safe_floor) = (e, e);
+                    continue;
+                }
+                if tlen >= 5
+                    && end < len
+                    && matches!(b[end], b':' | b'=' | b' ' | b'\t' | b'"' | b'\'' | b'\\')
+                    && (is_kv(tok) || is_compound_kv(tok))
+                    && let Some(e) = match_kv(b, end)
+                {
+                    push_red(&mut out, input, &mut last, i, e);
+                    (i, safe_floor) = (e, e);
+                    continue;
                 }
                 let high_ent = tlen >= self.min_secret_len
                     && (mask & 128) == 0
@@ -302,13 +297,30 @@ fn find_sub(h: &[u8], n: &[u8], from: usize) -> Option<usize> {
 }
 
 #[cold]
+fn is_compound_kv(tok: &[u8]) -> bool {
+    const SF: &[&[u8]] = &[
+        b"_key",
+        b"_token",
+        b"_secret",
+        b"_password",
+        b"-key",
+        b"-token",
+        b"-secret",
+        b"-password",
+    ];
+    SF.iter()
+        .any(|s| tok.len() > s.len() && tok[tok.len() - s.len()..].eq_ignore_ascii_case(s))
+}
+
+#[cold]
 fn match_pem(b: &[u8], i: usize) -> Option<usize> {
     let rem = &b[i..];
-    let he = find_sub(rem, b"-----", 11)?;
-    find_sub(&rem[11..he], b"PRIVATE KEY", 0)?;
+    let hdr = &rem[..rem.len().min(128)];
+    let he = find_sub(hdr, b"-----", 11)?;
+    find_sub(&hdr[11..he], b"PRIVATE KEY", 0)?;
     Some(
         find_sub(rem, b"-----END ", he + 5)
-            .and_then(|ep| find_sub(rem, b"-----", ep + 9))
+            .and_then(|ep| find_sub(&rem[..rem.len().min(ep + 128)], b"-----", ep + 9))
             .map_or(b.len(), |tl| i + tl + 5),
     )
 }

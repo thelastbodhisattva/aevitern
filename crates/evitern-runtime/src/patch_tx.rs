@@ -234,102 +234,16 @@ fn relocate_anchor_pair(
 /// Applies a hash-anchored line-range edit, validating both endpoints (with ±64-line unique
 /// relocation) and rebasing indentation.
 pub fn apply_anchored_edit(s: &str, sa: &str, ea: &str, r: &str) -> PatchRes<AnchorOut> {
-    let ((mut sl, sh), (mut el, eh)) = (parse_anchor(sa)?, parse_anchor(ea)?);
-    let spans = line_spans(s);
-    if sl > el || spans.is_empty() {
-        let msg = format!("range {sl}..={el} out of 1..={}", spans.len());
-        return Err(("invalid_anchor", msg));
-    }
-    let exact_ok = el <= spans.len()
-        && line_anchor_hash(sl, spans[sl - 1].3) == sh
-        && line_anchor_hash(el, spans[el - 1].3) == eh;
-    if !exact_ok {
-        if let Some((nsl, nel)) = relocate_anchor_pair(&spans, sl, &sh, el, &eh) {
-            (sl, el) = (nsl, nel);
-        } else if el > spans.len() {
-            let msg = format!("range {sl}..={el} out of 1..={}", spans.len());
-            return Err(("invalid_anchor", msg));
-        } else {
-            let act_s = line_anchor_hash(sl, spans[sl - 1].3);
-            let act_e = line_anchor_hash(el, spans[el - 1].3);
-            let msg = if act_s != sh {
-                format!("start {sl}#{sh} drifted; current is {sl}#{act_s}")
-            } else {
-                format!("end {el}#{eh} drifted; current is {el}#{act_e}")
-            };
-            return Err(("anchor_mismatch", msg));
-        }
-    }
-    if r.is_empty() {
-        let (mut ds, de) = (spans[sl - 1].0, spans[el - 1].2);
-        if de == s.len() && sl > 1 && !s.ends_with('\n') {
-            ds = spans[sl - 2].1;
-        }
-        return Ok((splice(s, ds, de, ""), sl, sl));
-    }
-    let (start, body_end, crlf) = (spans[sl - 1].0, spans[el - 1].1, s.contains("\r\n"));
-    let reb = rebase_replacement_indent(&s[start..body_end], strip_eol(r), crlf);
-    let new_end = sl + reb.split('\n').count().saturating_sub(1);
-    Ok((splice(s, start, body_end, &reb), sl, new_end))
+    let v = serde_json::json!({"start_anchor": sa, "end_anchor": ea, "replace": r});
+    let (st, en, rep, _, sl, el) = resolve_edit_span(s, &v, None)?;
+    Ok((splice(s, st, en, &rep), sl, el))
 }
 
 /// Applies an exact (CRLF-normalized) or trimmed-line search/replace edit with relative-indentation rebasing.
 pub fn apply_block_edit(s: &str, q: &str, r: &str) -> PatchRes<BlockOut> {
-    if q.is_empty() {
-        return Err(("invalid_arg", "search must be non-empty".into()));
-    }
-    let use_crlf = s.contains("\r\n");
-    let norm_s: std::borrow::Cow<'_, str> = if use_crlf {
-        std::borrow::Cow::Owned(s.replace("\r\n", "\n"))
-    } else {
-        std::borrow::Cow::Borrowed(s)
-    };
-    let norm_q: std::borrow::Cow<'_, str> = if q.contains("\r\n") {
-        std::borrow::Cow::Owned(q.replace("\r\n", "\n"))
-    } else {
-        std::borrow::Cow::Borrowed(q)
-    };
-    let exact: Vec<(usize, &str)> = norm_s.match_indices(norm_q.as_ref()).collect();
-    if exact.len() == 1 {
-        let pos = exact[0].0;
-        let sl = norm_s[..pos].bytes().filter(|&b| b == b'\n').count() + 1;
-        let norm_r = r.replace("\r\n", "\n");
-        let el = sl + norm_r.lines().count().saturating_sub(1);
-        let spliced = splice(&norm_s, pos, pos + norm_q.len(), &norm_r);
-        let out = if use_crlf {
-            spliced.replace('\n', "\r\n")
-        } else {
-            spliced
-        };
-        return Ok((out, "exact", sl, el));
-    }
-    if exact.len() > 1 {
-        let msg = format!("search matched {} locations", exact.len());
-        return Err(("ambiguous_match", msg));
-    }
-    let (s_lines, spans): (Vec<&str>, _) = (norm_q.lines().map(str::trim).collect(), line_spans(s));
-    let n = s_lines.len();
-    let lim = spans.len().saturating_add(1).saturating_sub(n);
-    let hits: Vec<_> = (0..lim)
-        .filter(|&i| n > 0 && (0..n).all(|k| spans[i + k].3.trim() == s_lines[k]))
-        .collect();
-    if hits.is_empty() {
-        return Err(("no_match", "search block not found".into()));
-    }
-    if hits.len() > 1 {
-        let msg = format!("trimmed search matched {} locations", hits.len());
-        return Err(("ambiguous_match", msg));
-    }
-    let (start, end) = (spans[hits[0]].0, spans[hits[0] + n - 1].1);
-    let body = if norm_q.ends_with('\n') {
-        strip_eol(r)
-    } else {
-        r
-    };
-    let reb = rebase_replacement_indent(&s[start..end], body, use_crlf);
-    let sl = hits[0] + 1;
-    let el = sl + reb.split('\n').count().saturating_sub(1);
-    Ok((splice(s, start, end, &reb), "trimmed_lines", sl, el))
+    let v = serde_json::json!({"search": q, "replace": r});
+    let (st, en, rep, mode, sl, el) = resolve_edit_span(s, &v, None)?;
+    Ok((splice(s, st, en, &rep), mode, sl, el))
 }
 
 type SpanEdit = (usize, usize, String, &'static str, usize, usize);

@@ -352,19 +352,22 @@ impl McpHttpClient {
     pub async fn call_rpc(&self, method: &str, params: Value) -> Result<Value> {
         use bytes::Bytes;
         use http::{Method, Request, header};
-        use http_body_util::{BodyExt as _, Full};
+        use http_body_util::{BodyExt as _, Full, Limited};
         use hyper_util::client::legacy::Client;
         use hyper_util::rt::TokioExecutor;
 
+        let auth = if self.auth_token.as_deref().is_some_and(|s| !s.is_empty()) {
+            evitern_core::AuthMode::ApiKey
+        } else {
+            evitern_core::AuthMode::None
+        };
+        evitern_core::validate_provider_url(&self.endpoint, auth)?;
         let id = self
             .next_id
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let body = serde_json::to_vec(&json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params,
-        }))?;
+        let body = serde_json::to_vec(
+            &json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+        )?;
         let mut rb = Request::builder()
             .method(Method::POST)
             .uri(&self.endpoint)
@@ -387,12 +390,21 @@ impl McpHttpClient {
             .await
             .map_err(|_| EviternError::DeadlineExceeded(format!("MCP HTTP '{method}' timeout")))?
             .map_err(|e| rt(format!("MCP HTTP '{}': {e}", self.server)))?;
-        let raw = resp
-            .into_body()
-            .collect()
-            .await
-            .map_err(|e| rt(format!("MCP HTTP body: {e}")))?
-            .to_bytes();
+        if !resp.status().is_success() {
+            return Err(rt(format!(
+                "MCP HTTP '{}' status {}",
+                self.server,
+                resp.status()
+            )));
+        }
+        let raw = tokio::time::timeout(
+            RPC_TIMEOUT,
+            Limited::new(resp.into_body(), MAX_RPC_LINE_BYTES).collect(),
+        )
+        .await
+        .map_err(|_| EviternError::DeadlineExceeded(format!("MCP HTTP '{method}' body timeout")))?
+        .map_err(|e| rt(format!("MCP HTTP body: {e}")))?
+        .to_bytes();
         let text = String::from_utf8_lossy(&raw);
         let json_str = text
             .lines()
@@ -400,6 +412,9 @@ impl McpHttpClient {
             .rfind(|l| l.starts_with('{'))
             .unwrap_or_else(|| text.trim());
         let p: Value = serde_json::from_str(json_str)?;
+        if p.get("id").and_then(Value::as_u64) != Some(id) {
+            return Err(rt(format!("MCP HTTP '{}' id mismatch", self.server)));
+        }
         if let Some(e) = p.get("error") {
             return Err(rt(format!("MCP HTTP '{}' error: {e}", self.server)));
         }

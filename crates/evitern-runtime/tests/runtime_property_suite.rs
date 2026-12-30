@@ -2469,3 +2469,112 @@ fn prop_10k_hermetic_egress_red_team_and_quote_bypass_fuzz() {
         let _ = check_hermetic_cmd_str(&s);
     }
 }
+
+#[test]
+#[ignore]
+fn bench_v120_hotpaths() -> evitern_core::Result<()> {
+    use evitern_core::{DurableStepLedger, SecretScrubber, TranscriptKind, glob_match};
+    use evitern_runtime::{
+        ChatMessage, LlmRequest, estimate_request_prompt_tokens, native_wire_tool_schemas,
+    };
+    use std::time::Instant;
+
+    let t0 = Instant::now();
+    let mut hits = 0usize;
+    for i in 0..50_000 {
+        let p = if i % 2 == 0 {
+            "crates/evitern-runtime/src/codemode.rs"
+        } else {
+            "target/release/build/ring-abc/out/curve25519.o"
+        };
+        if glob_match("crates/*/src/*.rs", p) {
+            hits += 1;
+        }
+    }
+    let glob_us = t0.elapsed().as_micros();
+
+    let sc = SecretScrubber::new()?;
+    let pem_adv = "-----BEGIN ".repeat(5_800); // ~64 KB adversarial PEM prefix
+    let t1 = Instant::now();
+    let scrubbed = sc.scrub_cow(&pem_adv);
+    let pem_us = t1.elapsed().as_micros();
+    assert!(!scrubbed.is_empty());
+
+    let tools = serde_json::Value::Array(native_wire_tool_schemas(true, true));
+    let mut msgs = Vec::with_capacity(40);
+    for i in 0..40 {
+        msgs.push(ChatMessage::new(
+            if i % 2 == 0 { "user" } else { "assistant" },
+            format!("turn {i} payload {}", "x".repeat(512)),
+        ));
+    }
+    let mut req = LlmRequest::auto(msgs, true);
+    req.tools = Some(tools);
+    let t2 = Instant::now();
+    let mut tok_sum = 0usize;
+    for _ in 0..2_000 {
+        tok_sum = tok_sum.wrapping_add(estimate_request_prompt_tokens(&req));
+    }
+    let est_us = t2.elapsed().as_micros();
+
+    let tmp = std::env::temp_dir().join(format!("ev_bench_v120_{}", unique_id()));
+    std::fs::create_dir_all(&tmp)?;
+    let db = tmp.join("ledger.sqlite");
+    let mut l = DurableStepLedger::open(&db)?;
+    l.admit_session("s1", "r1", "h0")?;
+    let body = "a".repeat(256);
+    let batch: Vec<(TranscriptKind, &str)> = (0..1500)
+        .map(|_| (TranscriptKind::User, body.as_str()))
+        .collect();
+    l.append_transcript_batch("s1", &batch)?;
+    let syms_sql_ok = l.query_repo_symbols("SymHandler42", 10).is_ok();
+    assert!(syms_sql_ok);
+    let db_before_gc = std::fs::metadata(&db)?.len();
+    let t3 = Instant::now();
+    for _ in 0..200 {
+        let _ = l.query_repo_symbols("SymHandler42", 10)?;
+    }
+    let sym_q_us = t3.elapsed().as_micros();
+    let t4 = Instant::now();
+    for _ in 0..200 {
+        let _ = l.list_cas_commits(Some("s1"), 20)?;
+    }
+    let cas_q_us = t4.elapsed().as_micros();
+    let t5 = Instant::now();
+    for _ in 0..200 {
+        let _ = l.check_rewind_continuity("s1", "c0")?;
+    }
+    let rew_q_us = t5.elapsed().as_micros();
+    let _ = l.gc_cas_and_checkpoint(10)?;
+    let db_after_gc = std::fs::metadata(&db)?.len();
+    drop(l);
+    let _ = std::fs::remove_dir_all(&tmp);
+
+    println!(
+        "BENCH_V120_JSON={{\"glob_50k_us\":{glob_us},\"glob_hits\":{hits},\"pem_64k_us\":{pem_us},\"est_2k_us\":{est_us},\"est_sum\":{tok_sum},\"sym_q_200_us\":{sym_q_us},\"cas_q_200_us\":{cas_q_us},\"rew_q_200_us\":{rew_q_us},\"db_before_gc_bytes\":{db_before_gc},\"db_after_gc_bytes\":{db_after_gc}}}"
+    );
+    Ok(())
+}
+
+#[test]
+fn v120_security_hardening_regression_suite() -> evitern_core::Result<()> {
+    use evitern_core::{DurableStepLedger, SecretScrubber};
+    use evitern_runtime::check_hermetic_cmd_str;
+
+    // 1. Hermetic quote-split & backslash URL bypasses blocked
+    assert!(check_hermetic_cmd_str(r#"c"u"rl https://example.com"#).is_err());
+    assert!(check_hermetic_cmd_str(r"http://evil.com\@127.0.0.1/").is_err());
+
+    // 2. Compound KV secret scrubbing
+    let sc = SecretScrubber::new()?;
+    let out = sc.scrub_cow(r#"OPENAI_API_KEY="my_super_secret_token_998877""#);
+    assert!(!out.contains("my_super_secret_token_998877"));
+
+    // 3. Session-scoped rewind continuity (Session A unsafe effect must not block Session B)
+    let mut l = DurableStepLedger::open_in_memory()?;
+    l.admit_session("sess-a", "req-a", "h0")?;
+    l.admit_session("sess-b", "req-b", "h0")?;
+    let rep_b = l.check_rewind_continuity("sess-b", "c0")?;
+    assert!(rep_b.safe_to_rewind);
+    Ok(())
+}

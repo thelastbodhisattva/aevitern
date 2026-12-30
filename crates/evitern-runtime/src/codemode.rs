@@ -309,7 +309,7 @@ fn has_external_url(cmd: &str) -> bool {
                     c.is_whitespace()
                         || matches!(
                             c,
-                            '/' | '?' | '#' | '"' | '\'' | ')' | ']' | ',' | ';' | '>' | '<'
+                            '/' | '\\' | '?' | '#' | '"' | '\'' | ')' | ']' | ',' | ';' | '>' | '<'
                         )
                 })
                 .unwrap_or(after.len());
@@ -334,10 +334,14 @@ fn has_external_url(cmd: &str) -> bool {
 fn cmd_token_basename(raw: &str) -> String {
     let cleaned =
         raw.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '(' | ')' | '{' | '}' | '$'));
-    let base = cleaned
+    let unq: String = cleaned
+        .chars()
+        .filter(|&c| !matches!(c, '"' | '\''))
+        .collect();
+    let base = unq
         .rsplit(['/', '\\'])
         .next()
-        .unwrap_or(cleaned)
+        .unwrap_or(&unq)
         .to_ascii_lowercase();
     for suf in [".exe", ".cmd", ".bat", ".ps1"] {
         if let Some(stem) = base.strip_suffix(suf) {
@@ -451,6 +455,9 @@ fn token_is_host_escape_path(raw: &str, cws_norm: &str) -> bool {
     let low = norm.to_ascii_lowercase();
     if matches!(low.as_str(), "/dev/null" | "/dev/stdout" | "/dev/stderr") {
         return false;
+    }
+    if escapes_workspace_root(&low) {
+        return true;
     }
     if !cws_norm.is_empty()
         && (low == cws_norm
@@ -1013,6 +1020,14 @@ impl HostCtx {
     ) -> ToolRes {
         let (full, norm) = resolve_confined_cws(&self.cws, req_s(v, "path")?, true)
             .map_err(|m| tool_err("path_denied", m))?;
+        if evitern_core::is_internal_read_blocked(&norm)
+            || crate::sandbox::is_credential_denied_path(&norm)
+        {
+            return Err(tool_err(
+                "write_path_denied",
+                "internal/credential path denied",
+            ));
+        }
         if !is_path_allowed(&norm, &self.allow) {
             return Err(tool_err("write_path_denied", "outside write_paths"));
         }
@@ -1029,7 +1044,7 @@ impl HostCtx {
             return Err(tool_err("path_denied", "symlink write refused"));
         }
         let pre_bytes = if full.exists() {
-            std::fs::read(&full).ok()
+            crate::process::read_regular_file_bounded(&full, MAX_READ_FILE_BYTES)
         } else {
             None
         };
@@ -1626,12 +1641,17 @@ impl HostCtx {
                 Vec::new()
             };
             for (idx, line) in text.lines().enumerate() {
-                let low = line.to_ascii_lowercase();
+                let mut low_cache: Option<String> = None;
                 for (qi, (_, ql, re)) in queries.iter().enumerate() {
                     if hits_per_q[qi].len() < max_hits
-                        && re
-                            .as_ref()
-                            .map_or_else(|| low.contains(ql.as_str()), |r| r.is_match(line))
+                        && re.as_ref().map_or_else(
+                            || {
+                                low_cache
+                                    .get_or_insert_with(|| line.to_ascii_lowercase())
+                                    .contains(ql.as_str())
+                            },
+                            |r| r.is_match(line),
+                        )
                     {
                         let mut hit = json!({"path": rel, "line": idx + 1, "text": truncate_utf8(&self.sc.scrub_cow(line), 240)});
                         if ctx_lines > 0 {
@@ -1671,14 +1691,16 @@ impl HostCtx {
     }
 
     fn confine_write(&self, path: &str) -> ToolOut<(PathBuf, String)> {
-        let cws = &self.cws;
         let (full, norm) =
-            resolve_confined_cws(cws, path, true).map_err(|m| tool_err("path_denied", m))?;
+            resolve_confined_cws(&self.cws, path, true).map_err(|m| tool_err("path_denied", m))?;
+        let denied = evitern_core::is_internal_read_blocked(&norm)
+            || crate::sandbox::is_credential_denied_path(&norm);
         let anc = full
             .parent()
             .and_then(|p| p.ancestors().find(|a| a.exists()));
-        let ok = anc.is_none_or(|d| std::fs::canonicalize(d).is_ok_and(|c| c.starts_with(cws)));
-        if !is_path_allowed(&norm, &self.allow) || !ok {
+        let ok =
+            anc.is_none_or(|d| std::fs::canonicalize(d).is_ok_and(|c| c.starts_with(&self.cws)));
+        if denied || !is_path_allowed(&norm, &self.allow) || !ok {
             return Err(tool_err("write_path_denied", norm));
         }
         Ok((full, norm))
@@ -2724,13 +2746,16 @@ impl CodemodeEngine {
                     rej_h.push(tag);
                 }
             }
+            if sf.deleted && sel.is_some_and(<[usize]>::is_empty) {
+                continue;
+            }
             if !sf.deleted && next == sf.original {
                 continue;
             }
-            if !sf.deleted {
-                let _ = ptx::collect_edit_guard_hints(&norm, &sf.original, &next, false);
-            }
-            let pre = full.exists().then(|| std::fs::read(&full)).transpose()?;
+            let pre = full
+                .exists()
+                .then(|| crate::process::read_regular_file_bounded(&full, MAX_READ_FILE_BYTES))
+                .flatten();
             if pre.as_deref().unwrap_or(b"") != sf.original.as_bytes() {
                 let detail = "drifted".into();
                 return Err(EviternError::LayerFsConflict { path: norm, detail });
@@ -3171,9 +3196,12 @@ fn resolve_confined_cws(
         return Ok((cur, norm));
     }
     let ct = std::fs::canonicalize(&cur).map_err(|e| e.to_string())?;
-    ct.starts_with(cws)
-        .then_some((ct, norm))
-        .ok_or_else(|| "path escapes workspace".into())
+    let crel = ct
+        .strip_prefix(cws)
+        .map_err(|_| "path escapes workspace".to_owned())?
+        .to_string_lossy()
+        .replace('\\', "/");
+    Ok((ct, crel))
 }
 
 fn file_stamp(md: &std::fs::Metadata) -> (u64, u128, bool) {

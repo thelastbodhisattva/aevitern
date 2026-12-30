@@ -734,10 +734,14 @@ pub(crate) fn write_confined_file(
     bytes: &[u8],
 ) -> std::result::Result<(), String> {
     let norm = canonical_rel_path(rel).map_err(|e| e.to_string())?;
-    let abs = root.join(&norm);
-    if std::fs::symlink_metadata(&abs).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err(format!("symlink destination denied: {rel}"));
+    let mut walk = canon_root.to_path_buf();
+    for comp in Path::new(&norm).components() {
+        walk.push(comp);
+        if std::fs::symlink_metadata(&walk).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!("symlink ancestor/destination denied: {rel}"));
+        }
     }
+    let abs = root.join(&norm);
     if let Some(p) = abs.parent()
         && !p.as_os_str().is_empty()
     {

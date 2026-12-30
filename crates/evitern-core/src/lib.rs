@@ -198,29 +198,29 @@ pub fn extract_codemode_blocks(text: &str) -> Vec<&str> {
     out
 }
 
-pub fn glob_match(pat: &str, text: &str) -> bool {
-    let (p, t): (Vec<char>, Vec<char>) = (pat.chars().collect(), text.chars().collect());
-    let (mut pi, mut ti, mut star_p, mut star_t) = (0usize, 0usize, None, 0usize);
+fn glob_match_slice<T: Copy + PartialEq + PartialOrd>(p: &[T], t: &[T], sp_ch: [T; 8]) -> bool {
+    let [star, q, lb, rb, bang, caret, dash, bs] = sp_ch;
+    let (mut pi, mut ti, mut sp, mut st) = (0usize, 0usize, None, 0usize);
     while ti < t.len() {
         let step = match p.get(pi).copied() {
-            Some('*') => {
-                (star_p, star_t, pi) = (Some(pi), ti, pi + 1);
+            Some(c) if c == star => {
+                (sp, st, pi) = (Some(pi), ti, pi + 1);
                 continue;
             }
-            Some('?') => Some(1),
-            Some('[') => {
-                let neg = matches!(p.get(pi + 1), Some('!' | '^'));
+            Some(c) if c == q => Some(1),
+            Some(c) if c == lb => {
+                let neg = p.get(pi + 1).is_some_and(|&x| x == bang || x == caret);
                 let (sj, mut hit, mut res) = (pi + 1 + usize::from(neg), false, None);
                 let mut j = sj;
                 while j < p.len() {
-                    if p[j] == ']' && j > sj {
+                    if p[j] == rb && j > sj {
                         res = (hit ^ neg).then_some(j + 1 - pi);
                         break;
                     }
-                    j += usize::from(p[j] == '\\' && j + 1 < p.len());
+                    j += usize::from(p[j] == bs && j + 1 < p.len());
                     let (c1, k) = (p[j], j + 1);
-                    if k + 1 < p.len() && p[k] == '-' && p[k + 1] != ']' {
-                        j = k + 1 + usize::from(p[k + 1] == '\\' && k + 2 < p.len());
+                    if k + 1 < p.len() && p[k] == dash && p[k + 1] != rb {
+                        j = k + 1 + usize::from(p[k + 1] == bs && k + 2 < p.len());
                         (hit, j) = (hit || (c1..=p[j]).contains(&t[ti]), j + 1);
                     } else {
                         (hit, j) = (hit || c1 == t[ti], k);
@@ -228,19 +228,27 @@ pub fn glob_match(pat: &str, text: &str) -> bool {
                 }
                 res
             }
-            Some('\\') if p.get(pi + 1) == Some(&t[ti]) => Some(2),
-            Some(c) if c != '\\' && c == t[ti] => Some(1),
+            Some(c) if c == bs && p.get(pi + 1) == Some(&t[ti]) => Some(2),
+            Some(c) if c != bs && c == t[ti] => Some(1),
             _ => None,
         };
         if let Some(k) = step {
             (pi, ti) = (pi + k, ti + 1);
-        } else if let Some(sp) = star_p {
-            (pi, star_t, ti) = (sp + 1, star_t + 1, star_t + 1);
+        } else if let Some(s) = sp {
+            (pi, st, ti) = (s + 1, st + 1, st + 1);
         } else {
             return false;
         }
     }
-    p.get(pi..).is_some_and(|r| r.iter().all(|&c| c == '*'))
+    p.get(pi..).is_some_and(|r| r.iter().all(|&c| c == star))
+}
+
+pub fn glob_match(pat: &str, text: &str) -> bool {
+    if pat.is_ascii() && text.is_ascii() {
+        return glob_match_slice(pat.as_bytes(), text.as_bytes(), *b"*?[]!^-\\");
+    }
+    let (p, t): (Vec<char>, Vec<char>) = (pat.chars().collect(), text.chars().collect());
+    glob_match_slice(&p, &t, ['*', '?', '[', ']', '!', '^', '-', '\\'])
 }
 
 #[inline]

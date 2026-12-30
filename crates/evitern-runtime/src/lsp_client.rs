@@ -76,6 +76,7 @@ fn lang_spec(ext: &str) -> Option<(&'static str, &'static str)> {
         "ts" | "tsx" | "js" | "jsx" => ("typescript", TS),
         "c" | "cc" | "cpp" | "h" | "hpp" => ("cpp", "clangd"),
         "java" => ("java", "jdtls"),
+        "blood" => ("blood", "blood lsp"),
         _ => return None,
     })
 }
@@ -510,5 +511,6 @@ mod tests {
             sorted.iter().map(|d| d.code.as_str()).collect::<Vec<_>>(),
             vec!["E0", "E1", "E2"]
         );
+        assert_eq!(lang_spec("blood"), Some(("blood", "blood lsp")));
     }
 }

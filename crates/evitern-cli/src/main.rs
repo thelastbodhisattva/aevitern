@@ -773,6 +773,7 @@ fn load_cfg(path: &Path, ov: &OverrideArgs) -> Result<Config> {
         Config::default()
     };
     apply_overrides(&mut cfg, ov)?;
+    cfg.validate_structure()?;
     Ok(cfg)
 }
 
@@ -856,9 +857,9 @@ fn run(cli: Cli) -> Result<()> {
             build_rt()?.block_on(wizard::finish_init_async(
                 &cli.config,
                 cfg,
-                cli.json,
                 verify,
                 discover,
+                cli.json,
             ))
         } else {
             wizard::finish_init_sync(&cli.config, &cfg, cli.json)
@@ -1161,7 +1162,6 @@ async fn run_headless(cfg: &Config, o: HeadlessOpts) -> Result<()> {
     let _ = ledger.admit_session(&sid, &format!("req-{sid}"), "h0");
     let (_, raw_mem) = ledger.materialize_memory_snapshot()?;
     let mem_view = render_frozen_memory_with_docs(&raw_mem, &o.repo, tui::FROZEN_DOC_MAX_BYTES);
-    let _ = ledger.append_transcript(&sid, TranscriptKind::User, &prompt);
 
     let mut mcp = McpRegistry::new(role.context_window.unwrap_or(DEFAULT_CONTEXT_WINDOW_TOKENS))?;
     let inv = if cfg.mcp_servers.is_empty() {
@@ -1188,11 +1188,6 @@ async fn run_headless(cfg: &Config, o: HeadlessOpts) -> Result<()> {
         session_id: sid.clone(),
         epoch_id: 1,
         epoch_header_sha256: String::new(),
-        base_messages: Vec::new(),
-        wire_tools: Some(serde_json::Value::Array(native_wire_tool_schemas(
-            !cfg.mcp_servers.is_empty(),
-            cfg!(feature = "codemode"),
-        ))),
         system_prompt: BUILTIN_SYSTEM_PROMPT.into(),
         mcp: mcp.clone(),
         mcp_invoker: inv.clone(),
@@ -1223,22 +1218,29 @@ async fn run_headless(cfg: &Config, o: HeadlessOpts) -> Result<()> {
         prompt_cache_key: Some(format!("run:{sid}")),
         ..SessionConfig::default()
     };
-    let mut engine = SessionEngine::new(tr, prov, role, api_key, Arc::new(cm), s_cfg);
-    let sys_prompt = format!("{BUILTIN_SYSTEM_PROMPT}\n\n{mem_view}");
-    let manifest = build_turn0_workspace_manifest_with_query(&o.repo, &ledger, &prompt);
-    engine.push_message(ChatMessage::new("system", sys_prompt));
+    let sc = evitern_core::SecretScrubber::new()?;
+    let mut restored = Vec::new();
     if resuming && let Ok(rows) = ledger.load_session_transcript(&sid) {
-        for r in rows {
-            match r.kind {
-                TranscriptKind::User => engine.push_message(ChatMessage::new("user", r.body)),
-                TranscriptKind::Assistant => {
-                    engine.push_message(ChatMessage::new("assistant", r.body))
-                }
-                _ => {}
-            }
-        }
+        tui::restore_transcript_messages(rows, &sc, &mut restored, None);
+        let r = "[interrupted before tool result]";
+        tui::repair_restored_tail(&mut ledger, &sid, &mut restored, &sc, r);
+        tr.seed_tool_call_seq_from_messages(1, &restored);
     }
-    engine.push_message(ChatMessage::new("user", format!("{manifest}\n\n{prompt}")));
+
+    let mut engine = SessionEngine::new(tr, prov, role, api_key, Arc::new(cm), s_cfg);
+    engine.push_message(ChatMessage::new(
+        "system",
+        format!("{BUILTIN_SYSTEM_PROMPT}\n\n{mem_view}"),
+    ));
+    restored.into_iter().for_each(|m| engine.push_message(m));
+    let base = engine.messages().len();
+    let user_msg = if base == 1 {
+        let mf = build_turn0_workspace_manifest_with_query(&o.repo, &ledger, &prompt);
+        format!("{mf}\n\n{prompt}")
+    } else {
+        prompt.clone()
+    };
+    engine.push_message(ChatMessage::new("user", user_msg));
 
     let trace_path = o.trace_jsonl.clone();
     let outcome = engine
@@ -1250,12 +1252,13 @@ async fn run_headless(cfg: &Config, o: HeadlessOpts) -> Result<()> {
                     .append(true)
                     .open(tp)
             {
-                let _ = std::io::Write::write_all(&mut f, format!("{line}\n").as_bytes());
+                let clean = sc.scrub_cow(&line);
+                let _ = std::io::Write::write_all(&mut f, format!("{clean}\n").as_bytes());
             }
         })
         .await?;
 
-    let _ = ledger.append_transcript(&sid, TranscriptKind::Assistant, &outcome.final_text);
+    let _ = tui::persist_session_messages(&mut ledger, &sid, &engine.messages()[base..], &sc);
 
     // Independent 15s grace deadline for post-loop verification + summary flush.
     let grace_dl = post_loop_verify_deadline(Some(&dl));
@@ -1419,5 +1422,60 @@ mod tests {
                 ..
             }) if session_id == "sess-99" && repo == &PathBuf::from("r3")
         ));
+    }
+
+    #[test]
+    fn headless_resume_roundtrip_preserves_manifest_tool_calls_and_results_without_duplication()
+    -> Result<()> {
+        let mut ledger = DurableStepLedger::open_in_memory()?;
+        let _ = ledger.admit_session("run-rt-1", "req-1", "h0");
+        let scrubber = evitern_core::SecretScrubber::new()?;
+        let tcs = vec![evitern_runtime::WireToolCall {
+            id: "call_1".into(),
+            name: "read_file".into(),
+            arguments: r#"{"path":"docs/SPEC.md"}"#.into(),
+        }];
+        let turn1 = vec![
+            ChatMessage::new("user", "<workspace_manifest/>\n\nPhase 1 prompt"),
+            ChatMessage::assistant_tool_calls("reading spec", tcs.clone()),
+            ChatMessage::tool_result("call_1", "SPEC_CONTENT_20K"),
+            ChatMessage::new("assistant", "Phase 1 complete"),
+        ];
+        assert!(tui::persist_session_messages(&mut ledger, "run-rt-1", &turn1, &scrubber).is_ok());
+
+        let rows = ledger
+            .load_session_transcript("run-rt-1")
+            .unwrap_or_default();
+        let mut restored = Vec::new();
+        tui::restore_transcript_messages(rows, &scrubber, &mut restored, None);
+        assert_eq!(restored.len(), 4);
+        assert_eq!(restored[0].role, "user");
+        assert_eq!(
+            restored[0].content,
+            "<workspace_manifest/>\n\nPhase 1 prompt"
+        );
+        assert_eq!(restored[1].role, "assistant");
+        assert_eq!(restored[1].content, "reading spec");
+        assert_eq!(restored[1].tool_calls, tcs);
+        assert_eq!(restored[2].role, "tool");
+        assert_eq!(restored[2].tool_call_id.as_deref(), Some("call_1"));
+        assert_eq!(restored[2].content, "SPEC_CONTENT_20K");
+        assert_eq!(restored[3].role, "assistant");
+        assert_eq!(restored[3].content, "Phase 1 complete");
+
+        let turn2 = vec![
+            ChatMessage::new("user", "Phase 2 prompt"),
+            ChatMessage::new("assistant", "Phase 2 complete"),
+        ];
+        assert!(tui::persist_session_messages(&mut ledger, "run-rt-1", &turn2, &scrubber).is_ok());
+        let rows2 = ledger
+            .load_session_transcript("run-rt-1")
+            .unwrap_or_default();
+        let mut restored2 = Vec::new();
+        tui::restore_transcript_messages(rows2, &scrubber, &mut restored2, None);
+        assert_eq!(restored2.len(), 6);
+        assert_eq!(restored2[4].content, "Phase 2 prompt");
+        assert_eq!(restored2[5].content, "Phase 2 complete");
+        Ok(())
     }
 }

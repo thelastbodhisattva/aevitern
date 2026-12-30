@@ -1037,6 +1037,19 @@ fn build_https_client(idle_timeout_s: u64, max_idle_per_host: usize) -> Result<H
         .build(shared_https_connector()?))
 }
 
+fn json_byte_len(v: &Value) -> usize {
+    match v {
+        Value::Null => 4,
+        Value::Bool(b) => 5 - usize::from(*b),
+        Value::Number(n) => n.to_string().len(),
+        Value::String(s) => s.len().saturating_add(2),
+        Value::Array(a) => a.iter().fold(2, |acc, x| acc + json_byte_len(x) + 1),
+        Value::Object(m) => m
+            .iter()
+            .fold(2, |acc, (k, x)| acc + k.len() + json_byte_len(x) + 4),
+    }
+}
+
 pub fn estimate_request_prompt_tokens(req: &LlmRequest) -> usize {
     let mut chars = req.messages.iter().fold(0usize, |a, m| {
         let tc_len: usize = m
@@ -1061,7 +1074,7 @@ pub fn estimate_request_prompt_tokens(req: &LlmRequest) -> usize {
             .saturating_add(16)
     });
     if let Some(tl) = non_empty_tools(&req.tools) {
-        chars = chars.saturating_add(tl.to_string().len());
+        chars = chars.saturating_add(json_byte_len(tl));
     }
     for rb in &req.prior_reasoning {
         if let Some(p) = &rb.plaintext {
@@ -2087,7 +2100,12 @@ impl LlmTransport {
                     .and_then(|r| r.plaintext.as_deref())
                     .filter(|s| !s.is_empty())
                 {
-                    parts.push(json!({"thought": true, "text": pt}));
+                    let c = if m.scrubbed {
+                        std::borrow::Cow::Borrowed(pt)
+                    } else {
+                        self.scrubber.scrub_cow(pt)
+                    };
+                    parts.push(json!({"thought": true, "text": c}));
                 }
                 if !cl.is_empty() {
                     let mut p = json!({"text": cl});
@@ -2102,8 +2120,12 @@ impl LlmTransport {
                     if !tc.id.is_empty() {
                         call_names.insert(tc.id.clone(), tc.name.clone());
                     }
-                    let args: Value =
-                        serde_json::from_str(&tc.arguments).unwrap_or_else(|_| json!({}));
+                    let ca = if m.scrubbed {
+                        std::borrow::Cow::Borrowed(tc.arguments.as_str())
+                    } else {
+                        self.scrubber.scrub_cow(&tc.arguments)
+                    };
+                    let args: Value = serde_json::from_str(&ca).unwrap_or_else(|_| json!({}));
                     let mut p = json!({"functionCall": {"name": tc.name, "args": args}});
                     if idx == 0
                         && let Some(s) = sig

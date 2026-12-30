@@ -60,7 +60,7 @@
     "bounds": "SlotCount = 4; MaxEpoch = 3; MaxSamples = 8",
     "generated_states": 27955,
     "distinct_states": 6723,
-    "search_depth": 21,
+    "search_depth": 22,
     "violations": 0,
     "passed": true,
     "raw_tail": "OK"
@@ -104,7 +104,7 @@
     "bounds": "MaxDepth = 1; MaxAttempts = 5",
     "generated_states": 331,
     "distinct_states": 155,
-    "search_depth": 17,
+    "search_depth": 15,
     "violations": 0,
     "passed": true,
     "raw_tail": "OK"
@@ -215,6 +215,61 @@
     "generated_states": 78,
     "distinct_states": 38,
     "search_depth": 12,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "VerdictCacheSoundness",
+    "profile": "baseline",
+    "bounds": "TreeHashes = {\"h1\", \"h2\"}; Cmds = {\"c1\", \"c2\"}; MaxEntries = 2",
+    "generated_states": 6276,
+    "distinct_states": 315,
+    "search_depth": 6,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "VerdictCacheSoundness",
+    "profile": "expanded",
+    "bounds": "TreeHashes = {\"h1\", \"h2\", \"h3\"}; Cmds = {\"c1\", \"c2\"}; MaxEntries = 3",
+    "generated_states": 212628,
+    "distinct_states": 10096,
+    "search_depth": 8,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "CasDiskTwoPhaseCommitAndRewind",
+    "profile": "v120",
+    "bounds": "Files = {\"a\", \"b\"}; Sessions = {\"s1\", \"s2\"}; MaxCommits = 3",
+    "generated_states": 6273,
+    "distinct_states": 592,
+    "search_depth": 9,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "MultiClientSessionAndCancellation",
+    "profile": "v120",
+    "bounds": "MaxEpoch = 3; MaxTurns = 3",
+    "generated_states": 81,
+    "distinct_states": 30,
+    "search_depth": 8,
+    "violations": 0,
+    "passed": true,
+    "raw_tail": "OK"
+  },
+  {
+    "spec": "WireProtocolSecurityAndCacheKeySoundness",
+    "profile": "v120",
+    "bounds": "Repos = {\"r1\", \"r2\"}; Heads = {\"c1\", \"c2\"}; Cmds = {\"t1\"}; Protocols = {\"chat\", \"resp\", \"anth\", \"gem\"}",
+    "generated_states": 9972,
+    "distinct_states": 456,
+    "search_depth": 10,
     "violations": 0,
     "passed": true,
     "raw_tail": "OK"

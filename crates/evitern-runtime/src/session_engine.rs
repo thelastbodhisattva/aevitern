@@ -3,8 +3,7 @@ use crate::process::DeadlineWatch;
 use crate::tools::{dispatch_native_wire_tool, native_wire_tool_schemas};
 use crate::transport::{ChatMessage, LlmRequest, LlmTransport, WireToolCall};
 use evitern_core::{
-    EviternError, PrefixInvarianceGuard, ProviderConfig, Result, RoleBinding, ShadowSwapPayload,
-    TurnUsage,
+    EviternError, ProviderConfig, Result, RoleBinding, ShadowSwapPayload, TurnUsage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -122,7 +121,6 @@ pub struct SessionEngine {
     api_key: Option<String>,
     codemode: Arc<CodemodeEngine>,
     config: SessionConfig,
-    prefix_guard: Option<PrefixInvarianceGuard>,
     epoch: u64,
     messages: Vec<ChatMessage>,
     total_usage: TurnUsage,
@@ -191,7 +189,6 @@ impl SessionEngine {
             api_key,
             codemode,
             config,
-            prefix_guard: None,
             epoch: 1,
             messages: Vec::new(),
             total_usage: TurnUsage::default(),
@@ -325,7 +322,6 @@ impl SessionEngine {
         let res = fold_stale_tool_messages(&mut self.messages, self.epoch, keep_recent);
         if res.folded_count > 0 {
             self.epoch = self.epoch.saturating_add(1);
-            self.prefix_guard = None;
         }
         res
     }
@@ -706,7 +702,7 @@ mod tests {
             };
         let frozen_sys = "frozen_system_prompt_epoch_0";
         let env0 = make_env(0, frozen_sys, vec!["u1".into(), "a1".into()]);
-        let mut guard = PrefixInvarianceGuard::new(0, env0.epoch_header_sha256());
+        let mut guard = evitern_core::PrefixInvarianceGuard::new(0, env0.epoch_header_sha256());
         let h0 = guard
             .verify_detailed(&env0)
             .map_err(|b| EviternError::Runtime(format!("{b:?}")))?;
@@ -732,7 +728,7 @@ mod tests {
         assert_eq!(msgs[2].content, "live_tail");
         // New epoch advances cleanly after atomic swap.
         let env1 = make_env(1, &msgs[0].content, vec![msgs[1].content.clone()]);
-        let mut guard1 = PrefixInvarianceGuard::new(1, env1.epoch_header_sha256());
+        let mut guard1 = evitern_core::PrefixInvarianceGuard::new(1, env1.epoch_header_sha256());
         guard1
             .verify_detailed(&env1)
             .map_err(|b| EviternError::Runtime(format!("{b:?}")))?;

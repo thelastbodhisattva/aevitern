@@ -202,6 +202,7 @@ fn is_supported_ext(path: &Path) -> bool {
                 | "kt"
                 | "cs"
                 | "zig"
+                | "blood"
         )
     )
 }
@@ -229,55 +230,7 @@ pub fn extract_file_skeleton(rel_path: &str, content: &str) -> (Vec<RepoSymbol>,
     (sk.symbols, sk.imports)
 }
 
-fn push_camel_parts(chunk: &str, out: &mut Vec<String>) {
-    let b = chunk.as_bytes();
-    let mut start = 0usize;
-    for i in 1..b.len() {
-        let prev = b[i - 1];
-        let cur = b[i];
-        let next_lower = b.get(i + 1).is_some_and(u8::is_ascii_lowercase);
-        let split = cur.is_ascii_uppercase()
-            && (prev.is_ascii_lowercase()
-                || prev.is_ascii_digit()
-                || (prev.is_ascii_uppercase() && next_lower));
-        if split {
-            let part = chunk[start..i].to_ascii_lowercase();
-            if part.len() >= 2 && out.last().map(String::as_str) != Some(part.as_str()) {
-                out.push(part);
-            }
-            start = i;
-        }
-    }
-    if start > 0 {
-        let tail = chunk[start..].to_ascii_lowercase();
-        if tail.len() >= 2 && out.last().map(String::as_str) != Some(tail.as_str()) {
-            out.push(tail);
-        }
-    }
-}
-
-fn tokenize(s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for chunk in s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
-        if chunk.is_empty() {
-            continue;
-        }
-        let low = chunk.to_ascii_lowercase();
-        out.push(low.clone());
-        if chunk.contains('_') {
-            for part in chunk.split('_') {
-                let pl = part.to_ascii_lowercase();
-                if pl.len() >= 2 {
-                    out.push(pl);
-                }
-                push_camel_parts(part, &mut out);
-            }
-        } else {
-            push_camel_parts(chunk, &mut out);
-        }
-    }
-    out
-}
+use evitern_core::ledger::tokenize_bm25 as tokenize;
 
 pub(crate) fn has_word_boundary(haystack: &str, needle: &str) -> bool {
     let (hb, nb) = (haystack.as_bytes(), needle.as_bytes());
@@ -640,12 +593,11 @@ pub fn build_turn0_workspace_manifest(
 }
 
 pub fn build_turn0_workspace_manifest_with_query(
-    repo_root: &Path,
-    _ledger: &DurableStepLedger,
-    _query: &str,
+    repo: &Path,
+    l: &DurableStepLedger,
+    q: &str,
 ) -> String {
-    let body = build_workspace_manifest_body(repo_root, 24);
-    close_workspace_manifest(&body, 1_000)
+    build_turn0_workspace_manifest(repo, Some(l), q)
 }
 
 pub fn complete_paths_and_symbols(
@@ -748,37 +700,7 @@ fn load_cache_entry(
 }
 
 fn git_dirty_paths(repo_root: &Path) -> Option<HashSet<String>> {
-    if !repo_root.join(".git").exists() {
-        return None;
-    }
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo_root)
-        .args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    let (mut dirty, mut toks) = (HashSet::new(), out.stdout.split(|&b| b == 0));
-    let mut add = |raw: &[u8]| {
-        if let Ok(s) = std::str::from_utf8(raw)
-            && !s.is_empty()
-        {
-            dirty.insert(s.replace('\\', "/"));
-        }
-    };
-    while let Some(raw) = toks.next() {
-        if raw.len() < 4 {
-            continue;
-        }
-        add(&raw[3..]);
-        if (matches!(raw[0], b'R' | b'C') || matches!(raw[1], b'R' | b'C'))
-            && let Some(orig) = toks.next()
-        {
-            add(orig);
-        }
-    }
-    Some(dirty)
+    crate::tools::git_status_changed_paths(repo_root).map(|v| v.into_iter().collect())
 }
 
 fn evict_cache_entry(cache: &mut WorkspaceCache, rel: &str) {
@@ -1047,6 +969,9 @@ pub(crate) fn walk_confined_files(
 ) {
     let join = |a: &str, b: &str| format!("{a}{}{b}", if a.is_empty() { "" } else { "/" });
     let sc = std::fs::canonicalize(start).unwrap_or_else(|_| start.to_path_buf());
+    if !sc.starts_with(root) {
+        return;
+    }
     let srel = sc
         .strip_prefix(root)
         .map_or(String::new(), |p| p.to_string_lossy().replace('\\', "/"));
@@ -1116,7 +1041,7 @@ pub(crate) fn walk_confined_files(
 }
 
 const SKIP_KW: &str = "if for while match switch return catch fn def func fun sizeof typeof else loop where class struct enum type const async await yield in not and or case throw try with from import package pub mut let var val extern unsafe impl trait interface namespace new delete";
-const MODS: &str = "pub async unsafe default export declare abstract public private protected internal static final virtual override suspend inline extern sealed data open partial readonly comptime";
+const MODS: &str = "pub priv linear async unsafe default export declare abstract public private protected internal static final virtual override suspend inline extern sealed data open partial readonly comptime";
 const DECL_KW: &str =
     "fn def function fun struct enum trait interface class type mod namespace record object";
 const SCOPE_KW: &str = "class interface namespace trait mod struct record object";
@@ -1192,7 +1117,8 @@ fn scan_line(raw: &str, py: bool, blk: &mut bool, mode: u8) -> (i32, i32, u8, Ve
 }
 
 fn parse_decl(ext: &str, t: &str, in_sc: bool) -> Option<Decl> {
-    let (rs, ts, mut s) = (ext == "rs", matches!(ext, "ts" | "tsx" | "js" | "jsx"), t);
+    let rs = matches!(ext, "rs" | "blood");
+    let (ts, mut s) = (matches!(ext, "ts" | "tsx" | "js" | "jsx"), t);
     if rs && let Some((_, r)) = s.strip_prefix("pub(").and_then(|x| x.split_once(')')) {
         s = r.trim_start();
     }
@@ -1247,6 +1173,10 @@ fn parse_decl(ext: &str, t: &str, in_sc: bool) -> Option<Decl> {
         if zig && (s.contains("= struct") || s.contains("= enum") || s.contains("= union")) {
             return Some(("struct", n.clone(), None, Some(n), false));
         }
+        if ext == "blood" && matches!(w, "service" | "layer") {
+            let k = if w == "service" { "service" } else { "layer" };
+            return Some((k, n.clone(), None, (!t.ends_with(';')).then_some(n), false));
+        }
         if let Some(k) = DECL_KW.split(' ').find(|&k| k == w) {
             let is_fn = matches!(k, "fn" | "def" | "function" | "fun");
             let go_sc = ext == "go"
@@ -1258,7 +1188,8 @@ fn parse_decl(ext: &str, t: &str, in_sc: bool) -> Option<Decl> {
         }
     }
     let (pre, _) = s.split_once('(')?;
-    if matches!(ext, "rs" | "go" | "py" | "zig") || t.ends_with(';') || pre.contains('=') {
+    if matches!(ext, "rs" | "go" | "py" | "zig" | "blood") || t.ends_with(';') || pre.contains('=')
+    {
         return None;
     }
     let toks: Vec<_> = pre
@@ -2005,5 +1936,26 @@ mod tests {
         drop(ledger);
         let _ = std::fs::remove_dir_all(&tmp);
         Ok(())
+    }
+
+    #[test]
+    fn blood_skeleton_extracts_fn_priv_linear_service_and_layer() {
+        let src = concat!(
+            "pub fn greet(name: String) -> String { name }\n",
+            "priv fn helper() -> Int { 1 }\n",
+            "pub linear struct Token { id: Int }\n",
+            "pub service Clock { fn now() -> Int }\n",
+            "pub layer LiveClock { fn now() -> Int { 0 } }\n",
+        );
+        let (syms, _) = extract_file_skeleton("src/main.blood", src);
+        let names: Vec<(&str, &str)> = syms
+            .iter()
+            .map(|s| (s.kind.as_str(), s.name.as_str()))
+            .collect();
+        assert!(names.contains(&("fn", "greet")));
+        assert!(names.contains(&("fn", "helper")));
+        assert!(names.contains(&("struct", "Token")));
+        assert!(names.contains(&("service", "Clock")));
+        assert!(names.contains(&("layer", "LiveClock")));
     }
 }

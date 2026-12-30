@@ -81,18 +81,23 @@ CREATE INDEX IF NOT EXISTS idx_tr_sid ON transcript(session_id, id);
 CREATE TABLE IF NOT EXISTS tool_effects(call_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, tool_name TEXT NOT NULL, args_json TEXT NOT NULL, replay_policy TEXT NOT NULL, state TEXT NOT NULL, result_json TEXT, cas_commit_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_te_sid ON tool_effects(session_id, state);
 CREATE TABLE IF NOT EXISTS working_ledger(id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, expiry_condition TEXT, supersedes_id INTEGER, closed_reason TEXT, est_tokens INTEGER NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_wl_sid_closed ON working_ledger(session_id, closed_reason);
 CREATE TABLE IF NOT EXISTS memory_events(id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, action TEXT NOT NULL, content TEXT NOT NULL, target_id INTEGER, provenance TEXT NOT NULL, epoch_id INTEGER NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cas_blobs(blake3 TEXT PRIMARY KEY, content BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS cas_files(path TEXT PRIMARY KEY, blake3 TEXT NOT NULL, commit_id TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cas_commits(commit_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, worker_id TEXT NOT NULL, tree_hash TEXT NOT NULL, files_json TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_cas_commits_sid ON cas_commits(session_id);
 CREATE TABLE IF NOT EXISTS audit_chain(seq INTEGER PRIMARY KEY AUTOINCREMENT, prev_hash TEXT NOT NULL, entry_hash TEXT NOT NULL, kind TEXT NOT NULL, ref_id TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_audit_kind_ref ON audit_chain(kind, ref_id);
 CREATE TABLE IF NOT EXISTS repo_coedits(file_a TEXT NOT NULL, file_b TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1, last_session TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(file_a, file_b));
+CREATE INDEX IF NOT EXISTS idx_coedits_b ON repo_coedits(file_b);
 CREATE TABLE IF NOT EXISTS repo_memories(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, scope TEXT NOT NULL, signature TEXT NOT NULL, summary TEXT NOT NULL, files_json TEXT NOT NULL, session_id TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_rm_kind ON repo_memories(kind, id DESC);
 CREATE TABLE IF NOT EXISTS repo_file_index(path TEXT PRIMARY KEY, mtime_ns INTEGER NOT NULL, blake3 TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS repo_symbols(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, scope TEXT NOT NULL, start_line INTEGER NOT NULL, end_line INTEGER NOT NULL, sig TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_repo_symbols_path ON repo_symbols(path);
 CREATE INDEX IF NOT EXISTS idx_repo_symbols_name ON repo_symbols(name);
+CREATE INDEX IF NOT EXISTS idx_repo_symbols_name_nc ON repo_symbols(name COLLATE NOCASE);
 CREATE TABLE IF NOT EXISTS repo_edges(caller_path TEXT NOT NULL, caller_symbol TEXT NOT NULL, caller_line INTEGER NOT NULL, callee_name TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_repo_edges_callee ON repo_edges(callee_name);
 CREATE INDEX IF NOT EXISTS idx_repo_edges_caller ON repo_edges(caller_path, caller_symbol);";
@@ -477,6 +482,15 @@ impl DurableStepLedger {
                 let _ = set_owner_only_perms(p, true);
             }
         }
+        #[cfg(unix)]
+        if !path.exists() {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            let _ = std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(path);
+        }
         let conn = Connection::open(path)?;
         Self::init(conn, Some(path.to_path_buf()))
     }
@@ -487,7 +501,7 @@ impl DurableStepLedger {
 
     fn init(conn: Connection, db_path: Option<PathBuf>) -> Result<Self> {
         conn.execute_batch(
-            "PRAGMA page_size=1024; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=67108864; PRAGMA cache_size=-16000;",
+            "PRAGMA page_size=4096; PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=67108864; PRAGMA cache_size=-16000;",
         )?;
         conn.execute_batch(SCHEMA_SQL)?;
         if let Some(ref p) = db_path {
@@ -2034,7 +2048,7 @@ impl DurableStepLedger {
 
     pub fn check_rewind_continuity(
         &self,
-        _session_id: &str,
+        session_id: &str,
         target_commit_id: &str,
     ) -> Result<RewindContinuityReport> {
         let cseq: Option<i64> = self
@@ -2045,22 +2059,21 @@ impl DurableStepLedger {
             .query_row(params![target_commit_id], |r| r.get(0))
             .optional()?;
         let te_sql = if cseq.is_some() {
-            "SELECT call_id, tool_name, state FROM tool_effects WHERE replay_policy='unsafe' AND state IN ('running','succeeded','uncertain') AND NOT (tool_name IN ('write_file','edit_block') AND cas_commit_id IS NOT NULL) AND (cas_commit_id IS NULL OR cas_commit_id!=?1) AND (state IN ('running','uncertain') OR call_id IN (SELECT ref_id FROM audit_chain WHERE kind='tool_effect' AND seq>?2)) ORDER BY rowid ASC"
+            "SELECT call_id, tool_name, state FROM tool_effects WHERE (?3='' OR session_id=?3) AND replay_policy='unsafe' AND state IN ('running','succeeded','uncertain') AND NOT (tool_name IN ('write_file','edit_block') AND cas_commit_id IS NOT NULL) AND (cas_commit_id IS NULL OR cas_commit_id!=?1) AND (state IN ('running','uncertain') OR call_id IN (SELECT ref_id FROM audit_chain WHERE kind='tool_effect' AND seq>?2)) ORDER BY rowid ASC"
         } else {
-            "SELECT call_id, tool_name, state FROM tool_effects WHERE replay_policy='unsafe' AND state IN ('running','succeeded','uncertain') AND NOT (tool_name IN ('write_file','edit_block') AND cas_commit_id IS NOT NULL) AND (cas_commit_id IS NULL OR cas_commit_id!=?1) AND (?2 IS NULL OR 1=1) ORDER BY rowid ASC"
+            "SELECT call_id, tool_name, state FROM tool_effects WHERE (?3='' OR session_id=?3) AND replay_policy='unsafe' AND state IN ('running','succeeded','uncertain') AND NOT (tool_name IN ('write_file','edit_block') AND cas_commit_id IS NOT NULL) AND (cas_commit_id IS NULL OR cas_commit_id!=?1) AND (?2 IS NULL OR 1=1) ORDER BY rowid ASC"
         };
         let mut blocking = Vec::new();
-        for row in
-            self.conn
-                .prepare_cached(te_sql)?
-                .query_map(params![target_commit_id, cseq], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                    ))
-                })?
-        {
+        for row in self.conn.prepare_cached(te_sql)?.query_map(
+            params![target_commit_id, cseq, session_id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            },
+        )? {
             let (cid, tn, st) = row?;
             blocking.push(format!("tool_effect:{cid}:{tn}:{st}"));
         }
@@ -2325,7 +2338,8 @@ impl DurableStepLedger {
         self.cached_data_version = 0;
         self.cas_head_cache.clear();
         self.known_blobs.clear();
-        self.conn.execute_batch("PRAGMA optimize;")?;
+        self.conn
+            .execute_batch("PRAGMA incremental_vacuum(64); PRAGMA optimize;")?;
         let (wal_checkpoint_busy, wal_frames_log, wal_frames_checkpointed): (i64, i64, i64) = self
             .conn
             .query_row("PRAGMA wal_checkpoint(TRUNCATE);", [], |r| {
@@ -2823,7 +2837,7 @@ fn push_camel_subwords(word: &str, out: &mut Vec<String>) {
     }
 }
 
-fn tokenize_bm25(text: &str) -> Vec<String> {
+pub fn tokenize_bm25(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for chunk in text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
         if chunk.is_empty() {
@@ -2967,7 +2981,13 @@ fn bm25_rank_and_page(
     }
 }
 
-fn read_confined_doc(repo: &Path, canon_repo: Option<&Path>, rel: &str) -> Option<String> {
+fn read_confined_doc(
+    repo: &Path,
+    canon_repo: Option<&Path>,
+    rel: &str,
+    max_bytes: usize,
+) -> Option<String> {
+    use std::io::Read as _;
     let mut cur = repo.to_path_buf();
     for comp in Path::new(rel).components() {
         cur.push(comp);
@@ -2979,13 +2999,25 @@ fn read_confined_doc(repo: &Path, canon_repo: Option<&Path>, rel: &str) -> Optio
             return None;
         }
     }
-    if !std::fs::symlink_metadata(&cur).ok()?.is_file() {
+    if !std::fs::symlink_metadata(&cur).ok()?.is_file()
+        || canon_repo
+            .is_some_and(|cr| !std::fs::canonicalize(&cur).is_ok_and(|c| c.starts_with(cr)))
+    {
         return None;
     }
-    if canon_repo.is_some_and(|cr| !std::fs::canonicalize(&cur).is_ok_and(|c| c.starts_with(cr))) {
-        return None;
-    }
-    String::from_utf8(std::fs::read(&cur).ok()?).ok()
+    let mut buf = Vec::new();
+    std::fs::File::open(&cur)
+        .ok()?
+        .take(max_bytes as u64 + 1)
+        .read_to_end(&mut buf)
+        .ok()?;
+    let len = match std::str::from_utf8(&buf) {
+        Ok(_) => buf.len(),
+        Err(e) if e.error_len().is_none() => e.valid_up_to(),
+        Err(_) => return None,
+    };
+    buf.truncate(len);
+    String::from_utf8(buf).ok()
 }
 
 pub fn load_workspace_instruction_docs(repo: &Path, max_bytes: usize) -> Vec<(String, String)> {
@@ -3020,7 +3052,12 @@ pub fn load_workspace_instruction_docs(repo: &Path, max_bytes: usize) -> Vec<(St
         if used >= max_bytes {
             break;
         }
-        let Some(text) = read_confined_doc(repo, canon_repo.as_deref(), &rel) else {
+        let Some(text) = read_confined_doc(
+            repo,
+            canon_repo.as_deref(),
+            &rel,
+            max_bytes.saturating_sub(used),
+        ) else {
             continue;
         };
         let trimmed = text.trim();

@@ -18,6 +18,7 @@ const RESERVED_HEADERS: &[&str] = &[
     "connection",
     "authorization",
     "x-api-key",
+    "x-goog-api-key",
 ];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -310,13 +311,34 @@ impl Config {
         }
         for (n, s) in &self.mcp_servers {
             let has_cmd = !s.command.trim().is_empty();
-            let has_url = s
-                .url
-                .as_deref()
-                .map(str::trim)
-                .is_some_and(|u| u.starts_with("http://") || u.starts_with("https://"));
+            let has_url = s.url.as_deref().is_some_and(|u| !u.trim().is_empty());
             if n.trim().is_empty() || n.contains(':') || (!has_cmd && !has_url) {
                 return Err(EviternError::Config(format!("invalid mcp_server '{n}'")));
+            }
+            if let Some(u) = s.url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+                let has_auth = s.headers.keys().any(|k| {
+                    k.eq_ignore_ascii_case("authorization") || k.eq_ignore_ascii_case("x-api-key")
+                });
+                validate_provider_url(
+                    u,
+                    if has_auth {
+                        AuthMode::ApiKey
+                    } else {
+                        AuthMode::None
+                    },
+                )?;
+            }
+            for (hk, hv) in &s.headers {
+                let k = hk.trim();
+                let ok_k = !k.is_empty()
+                    && k.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
+                let ok_v = !hv.bytes().any(|b| b < 0x20 || b == 0x7f);
+                if !ok_k || !ok_v {
+                    return Err(EviternError::Config(format!(
+                        "invalid header '{hk}' in mcp_server '{n}'"
+                    )));
+                }
             }
         }
         Ok(())

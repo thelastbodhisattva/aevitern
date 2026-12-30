@@ -230,6 +230,51 @@ SPECS = [
             ),
         ],
     ),
+    (
+        "VerdictCacheSoundness",
+        [
+            (
+                "baseline",
+                "VerdictCacheSoundness.cfg",
+                'SPECIFICATION Spec\nCONSTANTS\n  TreeHashes = {"h1", "h2"}\n  Cmds = {"c1", "c2"}\n  MaxEntries = 2\nINVARIANTS\n  TypeOK\n  NeverCacheZeroDigest\n  OnlyDeterministicPassCached\n  NoStaleVerdictServed\n  VariantTagSeparation\n  CacheBounded\n',
+            ),
+            (
+                "expanded",
+                "VerdictCacheSoundness_expanded.cfg",
+                'SPECIFICATION Spec\nCONSTANTS\n  TreeHashes = {"h1", "h2", "h3"}\n  Cmds = {"c1", "c2"}\n  MaxEntries = 3\nINVARIANTS\n  TypeOK\n  NeverCacheZeroDigest\n  OnlyDeterministicPassCached\n  NoStaleVerdictServed\n  VariantTagSeparation\n  CacheBounded\n',
+            ),
+        ],
+    ),
+    (
+        "CasDiskTwoPhaseCommitAndRewind",
+        [
+            (
+                "v120",
+                "CasDiskTwoPhaseCommitAndRewind.cfg",
+                'SPECIFICATION Spec\nCONSTANTS\n  Files = {"a", "b"}\n  Sessions = {"s1", "s2"}\n  MaxCommits = 3\nINVARIANTS\n  TypeOK\n  DiskCasParity\n  SessionScopedRewindContinuity\n  HunkSelectionRespectsDeletes\n',
+            ),
+        ],
+    ),
+    (
+        "MultiClientSessionAndCancellation",
+        [
+            (
+                "v120",
+                "MultiClientSessionAndCancellation.cfg",
+                "SPECIFICATION Spec\nCONSTANTS\n  MaxEpoch = 3\n  MaxTurns = 3\nINVARIANTS\n  TypeOK\n  ResumeEpochRealignment\n  NoCompactWhileInFlight\n  CancelPreemptsInFlightPrompt\n  TranscriptToolCallAnswerBijection\n",
+            ),
+        ],
+    ),
+    (
+        "WireProtocolSecurityAndCacheKeySoundness",
+        [
+            (
+                "v120",
+                "WireProtocolSecurityAndCacheKeySoundness.cfg",
+                'SPECIFICATION Spec\nCONSTANTS\n  Repos = {"r1", "r2"}\n  Heads = {"c1", "c2"}\n  Cmds = {"t1"}\n  Protocols = {"chat", "resp", "anth", "gem"}\nINVARIANTS\n  TypeOK\n  ZeroUnscrubbedWireLeak\n  NonEmptyCacheControlBlocks\n  NoCrossCommitOrCrossRepoVerdictCollision\n',
+            ),
+        ],
+    ),
 ]
 
 

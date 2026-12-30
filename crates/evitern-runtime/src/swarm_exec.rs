@@ -1,7 +1,6 @@
 use crate::{codemode::*, process::*, repo_map::*, session_engine::*, transport::*};
 use evitern_core::*;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{collections::*, fs, path::*, sync::Arc, time::Duration};
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -94,8 +93,6 @@ pub struct SwarmParentContext {
     pub session_id: String,
     pub epoch_id: u64,
     pub epoch_header_sha256: String,
-    pub base_messages: Vec<ChatMessage>,
-    pub wire_tools: Option<Value>,
     pub system_prompt: String,
     pub mcp: McpRegistry,
     pub mcp_invoker: Option<McpInvoker>,
@@ -583,8 +580,6 @@ mod tests {
                 session_id: "s1".into(),
                 epoch_id: 1,
                 epoch_header_sha256: "h1".into(),
-                base_messages: vec![ChatMessage::new("system", "sys")],
-                wire_tools: None,
                 system_prompt: "sys".into(),
                 mcp: McpRegistry::new(64_000)?,
                 mcp_invoker: None,
@@ -685,7 +680,7 @@ mod tests {
         )?
         .with_swarm_board(board.clone(), "w2".into());
         let r1 = eng2.dispatch_host_op("list_files", &serde_json::json!({}), None)?;
-        let notes1 = r1.get("swarm_notes").and_then(Value::as_array);
+        let notes1 = r1.get("swarm_notes").and_then(serde_json::Value::as_array);
         assert_eq!(notes1.map(Vec::len), Some(1));
         let r2 = eng2.dispatch_host_op("list_files", &serde_json::json!({}), None)?;
         assert!(r2.get("swarm_notes").is_none());
@@ -697,7 +692,9 @@ mod tests {
             None,
         )?;
         assert_eq!(
-            posted.pointer("/data/posted").and_then(Value::as_bool),
+            posted
+                .pointer("/data/posted")
+                .and_then(serde_json::Value::as_bool),
             Some(true)
         );
         let cur1 = std::sync::atomic::AtomicUsize::new(0);

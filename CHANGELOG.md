@@ -5,6 +5,43 @@ All notable changes to `aevitern` (`evitern`) are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-30
+
+### Added
+- **Blood Language Support & Sound Stage-A Verdict Cache (`crates/evitern-runtime/src/verifier.rs`, `lsp_client.rs`, `repo_map.rs`):**
+  - Added `.blood` support across `LspMux` (`blood lsp`), `repo_map` (`priv`, `linear`, `service`, `layer`), and incremental `blood test` selection.
+  - Added a bounded 32-entry `STAGE_A_CACHE` keyed by canonical repo path, `git rev-parse HEAD`, working-tree snapshot hash, and command (`VerdictCacheSoundness.tla` verified in TLC).
+- **Four New Formal TLA+ Specifications (`specs/tla/`):**
+  - Added `VerdictCacheSoundness`, `CasDiskTwoPhaseCommitAndRewind`, `MultiClientSessionAndCancellation`, and `WireProtocolSecurityAndCacheKeySoundness`, bringing formal coverage to **19 specs / 25/25 TLC runs** (`570,729` generated / `106,412` distinct states, `0` violations).
+
+### Changed
+- **Hot-Path Performance (`crates/evitern-core/src/lib.rs`, `ledger.rs`, `crates/evitern-runtime/src/transport.rs`, `crates/evitern-cli/src/tui.rs`):**
+  - Replaced `Vec<char>` globbing with a zero-alloc ASCII byte-slice matcher with Unicode fallback (`glob_50k_us`: `37,408 µs -> 2,889 µs`, **12.95x faster**).
+  - Added recursive `&serde_json::Value` byte counting (`json_byte_len`) for prompt-token estimates (`est_2k_us`: `45,783 µs -> 3,898 µs`, **11.75x faster**).
+  - Scoped `check_rewind_continuity` to `session_id` with 5 new SQLite indexes (`rew_q_200_us`: `32,507 µs -> 3,681 µs`, **8.83x faster**) and enabled incremental auto-vacuum (`PRAGMA auto_vacuum = INCREMENTAL`, `PRAGMA incremental_vacuum(64)`).
+  - Added a `should_compact` fast-path and removed `self.messages.clone()` in `build_swarm_invoker`.
+- **Internal Compaction:**
+  - Deduplicated `patch_tx.rs` (`resolve_edit_span`), `repo_map.rs` (`tokenize_bm25`, `git_status_changed_paths`), and `tui.rs` credential checks, and removed dead `prefix_guard` and `SwarmParentContext::{base_messages, wire_tools}` fields (~180 LoC reclaimed to absorb all security fixes under the `27,000` prod LoC ceiling).
+
+### Fixed
+- **Lossless Headless `evitern run --resume` Replay (`crates/evitern-cli/src/main.rs`, `tui.rs`):**
+  - Shared `restore_transcript_messages`, `persist_session_messages`, and `repair_restored_tail` between TUI and headless `run`, persisting exact Turn-0 `{manifest}\n\n{prompt}`, tool calls, and tool results, and moving `append_transcript` after prior-history loading.
+  - Raised 5-phase live `subq-savant-1.5` Stage 1 warm KV hit from `89.37%` to `94.33%` (`98.90%–99.02%` on warm turns at 36K–45K with `100%` 128-token block retention across `--resume`).
+- **CLI Config & Init Fixes (`crates/evitern-cli/src/main.rs`):**
+  - Fixed transposed `wizard::finish_init_async` arguments, enforced `cfg.validate_structure()?` in `load_cfg`, and scrubbed `--trace-jsonl` output.
+
+### Security
+- **Full 5-Layer Hardening Sweep:**
+  - Blocked internal (`.git/`, `.evitern/`) and credential-store paths on `op_write_file` and `confine_write` (`codemode.rs`); returned canonical relative paths from `resolve_confined_cws`; walked ancestor symlinks before `create_dir_all` in `write_confined_file` (`process.rs`); enforced `sc.starts_with(root)` in `walk_confined_files` (`repo_map.rs`); hardened hermetic egress parsing (`\\`, interior quotes, root escapes).
+  - Validated `mcp_servers` URLs/headers and added `"x-goog-api-key"` to `RESERVED_HEADERS` (`config.rs`); validated `McpHttpClient` endpoint, HTTP status, body size, timeout, and JSON-RPC `id` (`mcp_client.rs`); enforced loopback `SocketAddr` and 1 MiB / 15 s caps in `daemon.rs`; scrubbed Gemini `pt` and `tc.arguments` (`transport.rs`).
+  - Bounded `match_pem` header scans to 128 B and added compound KV secret suffix rules (`scrubber.rs`); rejected leading `'-'` in `is_shell_safe_arg` and hashed repo path + `HEAD` into `STAGE_A_CACHE` (`verifier.rs`); pre-created SQLite files with `0o600` on Unix and bounded UTF-8-safe reads in `read_confined_doc` (`ledger.rs`) and `@mention` attachment (`tui.rs`).
+
+### Verified
+- `cargo fmt --all -- --check`, `cargo clippy --locked --offline` (default & `--no-default-features`, `0` warnings), `cargo test --locked --offline --workspace` (**`239/239`** Windows MSVC PASS + `1` ignored micro-benchmark), and `scripts/static_judge.py` (`26,996 / 27,000` prod LoC, `0` double locks, `0` benchmax hits).
+- Formal TLA+ / TLC: **`19` specs / `25/25` TLC runs** PASS (`570,729` generated / `106,412` distinct states, `0` violations).
+- Release footprint & startup: **`5.01 MiB`** (`5,251,584 B`) Windows x64 default binary, **`8.67 ms`** min / **`9.06 ms`** median `--version` cold-start (`20` runs).
+- Live `subq-savant-1.5` (`https://api.subq.ai/v1`): Stage 1 (`10/10` hidden oracle, `25` turns, `126.89 s`, steady KV `94.82% -> 98.90%`, `0` disk redactions, `0` `.env` leaks), Swarm (`10/10` hidden oracle, `14` `spawn_agent` calls, `0` spills), and 4M ladder (`250K -> 3.64M`: `99.94%–100.00%` warm KV, `10.93x` TTFT speedup at `3.64M`, `0` spills).
+
 ## [1.1.0] - 2026-12-30
 
 ### Added

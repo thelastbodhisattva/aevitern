@@ -162,9 +162,12 @@ async fn tree_snap(
         let mut h = blake3::Hasher::new();
         let mut touched = Vec::new();
         if let Ok(crepo) = std::fs::canonicalize(repo) {
+            h.update(crepo.to_string_lossy().as_bytes());
+            h.update(b"\0");
             crate::repo_map::walk_confined_files(&crepo, &crepo, 2_048, true, |canon, _| {
                 if let Ok(rel_p) = canon.strip_prefix(&crepo)
-                    && let Ok(bytes) = std::fs::read(canon)
+                    && let Some(bytes) =
+                        crate::process::read_regular_file_bounded(canon, 4 * 1024 * 1024)
                 {
                     let rel = rel_p.to_string_lossy().replace('\\', "/");
                     h.update(rel.as_bytes());
@@ -180,6 +183,9 @@ async fn tree_snap(
         touched.sort();
         return Ok((h.finalize().to_hex().to_string(), String::new(), touched));
     }
+    let head = git(repo, &["rev-parse", "HEAD"], dl)
+        .await
+        .unwrap_or_default();
     let diff = git_diff_head_or_working(repo, None, dl).await?;
     let st = git(
         repo,
@@ -202,6 +208,12 @@ async fn tree_snap(
         blake3::Hasher::new(),
         std::fs::canonicalize(repo).ok(),
     );
+    if let Some(ref cr) = crepo {
+        h.update(cr.to_string_lossy().as_bytes());
+    }
+    h.update(b"\0");
+    h.update(head.trim().as_bytes());
+    h.update(b"\0");
     h.update(diff.as_bytes());
     h.update(b"\0");
     h.update(st.as_bytes());
@@ -246,6 +258,7 @@ async fn tree_snap(
 
 fn is_shell_safe_arg(s: &str) -> bool {
     !s.is_empty()
+        && !s.starts_with('-')
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/' | b':'))
 }
@@ -358,6 +371,29 @@ pub fn select_incremental_test_cmd_in_repo(
         py.dedup();
         if !py.is_empty() {
             return Some(format!("{runner} {}", py.join(" ")));
+        }
+    }
+    if let Some(idx) = base_cmd.find("blood test")
+        && !base_cmd.contains(".blood")
+        && !base_cmd.contains("-k")
+    {
+        let mut bl = Vec::new();
+        for f in touched_files {
+            let n = f.replace('\\', "/");
+            if matches!(
+                n.rsplit('/').next(),
+                Some("package.blood" | "workspace.blood")
+            ) {
+                return None;
+            }
+            if n.ends_with(".blood") && is_shell_safe_arg(&n) {
+                bl.push(n);
+            }
+        }
+        bl.sort();
+        bl.dedup();
+        if !bl.is_empty() {
+            return Some(format!("{} {}", base_cmd[..idx + 10].trim(), bl.join(" ")));
         }
     }
     for js_runner in ["vitest", "jest"] {
@@ -876,6 +912,50 @@ async fn finish_stage_a(
     })
 }
 
+const STAGE_A_CACHE_MAX: usize = 32;
+
+pub fn stage_a_verdict_key(tree_hash: &str, cmd: &str, req_diff: bool) -> Option<String> {
+    let th = tree_hash.trim();
+    if th.is_empty() || th.bytes().all(|b| b == b'0') {
+        return None;
+    }
+    let mut h = blake3::Hasher::new_derive_key("aevitern.stage_a.v1");
+    for s in [th, cmd.trim()] {
+        h.update(&(s.len() as u64).to_le_bytes());
+        h.update(s.as_bytes());
+    }
+    h.update(&[u8::from(req_diff)]);
+    Some(h.finalize().to_hex().to_string())
+}
+
+type StageACacheBuf = std::collections::VecDeque<(String, StageAResult)>;
+static STAGE_A_CACHE: std::sync::OnceLock<std::sync::Mutex<StageACacheBuf>> =
+    std::sync::OnceLock::new();
+
+fn stage_a_cache_store(buf: &mut StageACacheBuf, key: String, res: &StageAResult) {
+    let ok = res.passed && res.exit_code == 0 && res.flaky_tests.is_empty();
+    if !ok || buf.iter().any(|(k, _)| k == &key) {
+        return;
+    }
+    if buf.len() >= STAGE_A_CACHE_MAX {
+        buf.pop_front();
+    }
+    buf.push_back((key, res.clone()));
+}
+
+fn stage_a_cache_get(key: &str) -> Option<StageAResult> {
+    let g = STAGE_A_CACHE.get_or_init(Default::default).lock().ok()?;
+    let mut hit = g.iter().find(|(k, _)| k == key)?.1.clone();
+    hit.wall_ms = 0;
+    Some(hit)
+}
+
+fn stage_a_cache_put(key: String, res: &StageAResult) {
+    if let Ok(mut g) = STAGE_A_CACHE.get_or_init(Default::default).lock() {
+        stage_a_cache_store(&mut g, key, res);
+    }
+}
+
 pub async fn run_stage_a_gate(
     repo: &Path,
     cmd: &str,
@@ -892,7 +972,13 @@ pub async fn run_stage_a_gate_checked(
     dl: Option<&DeadlineWatch>,
     require_nonempty_diff: bool,
 ) -> Result<StageAResult> {
-    let (_, _, raw_touched) = tree_snap(repo, dl).await?;
+    let (pre_tree, _, raw_touched) = tree_snap(repo, dl).await?;
+    if let Some(hit) = stage_a_verdict_key(&pre_tree, cmd, require_nonempty_diff)
+        .as_deref()
+        .and_then(stage_a_cache_get)
+    {
+        return Ok(hit);
+    }
     let existing: Vec<_> = raw_touched
         .into_iter()
         .filter(|f| repo.join(f).is_file())
@@ -958,7 +1044,11 @@ pub async fn run_stage_a_gate_checked(
     }
     let ok = out.exit_code == 0 && !out.timed_out && !out.cancelled;
     let st = (out.exit_code, ok, out.wall_ms, require_nonempty_diff);
-    finish_stage_a(repo, &comb, st, (failing, flaky), dl).await
+    let res = finish_stage_a(repo, &comb, st, (failing, flaky), dl).await?;
+    if let Some(k) = stage_a_verdict_key(&res.tree_hash, cmd, require_nonempty_diff) {
+        stage_a_cache_put(k, &res);
+    }
+    Ok(res)
 }
 
 type StageBRev<'a> = (
@@ -1159,6 +1249,64 @@ mod tests {
             req.messages[0]
                 .content
                 .contains("ADVERSARIAL INVARIANT & PROPERTY REVIEW")
+        );
+    }
+
+    #[test]
+    fn blood_verdict_cache_key_soundness_eviction_and_incremental_cmd() {
+        assert!(stage_a_verdict_key("", "cargo test", false).is_none());
+        assert!(stage_a_verdict_key("00000000", "cargo test", false).is_none());
+        let k_f = stage_a_verdict_key("abc123", "cargo test", false).unwrap_or_default();
+        let k_t = stage_a_verdict_key("abc123", "cargo test", true).unwrap_or_default();
+        assert_eq!(k_f.len(), 64);
+        assert_eq!(k_t.len(), 64);
+        assert_ne!(k_f, k_t);
+        assert_ne!(
+            stage_a_verdict_key("ab", "cd", false),
+            stage_a_verdict_key("a", "bcd", false)
+        );
+        let mut cache = StageACacheBuf::new();
+        let mk = |passed, exit_code, flaky: Vec<String>| StageAResult {
+            passed,
+            exit_code,
+            diff_stat: String::new(),
+            touched_files: vec![],
+            failing_tests: vec![],
+            flaky_tests: flaky,
+            diagnostics: vec![],
+            stderr_tail: String::new(),
+            output_hash: String::new(),
+            tree_hash: "abc123".into(),
+            wall_ms: 42,
+        };
+        stage_a_cache_store(&mut cache, k_f.clone(), &mk(false, 1, vec![]));
+        stage_a_cache_store(&mut cache, k_f.clone(), &mk(true, 0, vec!["t1".into()]));
+        assert!(!cache.iter().any(|(k, _)| k == &k_f));
+        stage_a_cache_store(&mut cache, k_f.clone(), &mk(true, 0, vec![]));
+        assert!(cache.iter().any(|(k, _)| k == &k_f));
+        stage_a_cache_put(k_f.clone(), &mk(true, 0, vec![]));
+        assert_eq!(stage_a_cache_get(&k_f).map(|r| r.wall_ms), Some(0));
+        for i in 0..=STAGE_A_CACHE_MAX {
+            stage_a_cache_store(&mut cache, format!("k{i}"), &mk(true, 0, vec![]));
+        }
+        assert_eq!(cache.len(), STAGE_A_CACHE_MAX);
+        assert!(!cache.iter().any(|(k, _)| k == &k_f));
+
+        assert_eq!(
+            select_incremental_test_cmd_in_repo(
+                None,
+                "blood test",
+                &["src/a.blood".into(), "src/b.blood".into()],
+            ),
+            Some("blood test src/a.blood src/b.blood".into())
+        );
+        assert_eq!(
+            select_incremental_test_cmd_in_repo(
+                None,
+                "blood test",
+                &["package.blood".into(), "src/a.blood".into()],
+            ),
+            None
         );
     }
 }

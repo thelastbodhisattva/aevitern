@@ -2028,7 +2028,13 @@ pub(crate) async fn connect_mcp_invoker(cfg: &Config, reg: &mut McpRegistry) -> 
                 .headers
                 .get("Authorization")
                 .or_else(|| scfg.headers.get("authorization"))
-                .map(|v| v.trim_start_matches("Bearer ").to_owned());
+                .map(|v| {
+                    v.strip_prefix("Bearer ")
+                        .or_else(|| v.strip_prefix("bearer "))
+                        .unwrap_or(v)
+                        .trim()
+                        .to_owned()
+                });
             let c = McpHttpClient::new(name.clone(), url.clone(), tok);
             if let Ok(v) = c.call_rpc("tools/list", serde_json::json!({})).await
                 && let Some(arr) = v.get("tools").and_then(|x| x.as_array())
@@ -2236,68 +2242,14 @@ impl LiveSession {
             let entries = ledger.load_session_transcript(&sid)?;
             if !entries.is_empty() {
                 turn0_sent = true;
-                for e in entries {
-                    let mut m = match e.kind {
-                        TranscriptKind::User => {
-                            restored_logs.push(format!("> {}", e.body));
-                            ChatMessage::new("user", e.body)
-                        }
-                        TranscriptKind::Assistant => {
-                            let (content, reasoning) = decode_assistant_transcript_body(&e.body);
-                            if !content.is_empty() {
-                                restored_logs.push(content.clone());
-                            }
-                            ChatMessage::new("assistant", content).with_reasoning(reasoning)
-                        }
-                        TranscriptKind::ToolCall => {
-                            let tcs: Vec<WireToolCall> =
-                                serde_json::from_str(&e.body).unwrap_or_default();
-                            if tcs.is_empty() {
-                                continue;
-                            }
-                            if let Some(last) = messages
-                                .last_mut()
-                                .filter(|m| m.role == "assistant" && m.tool_calls.is_empty())
-                            {
-                                (last.tool_calls, last.scrubbed) = (tcs, false);
-                                last.scrub_in_place(&scrubber);
-                                continue;
-                            }
-                            ChatMessage::assistant_tool_calls("", tcs)
-                        }
-                        TranscriptKind::ToolResult => {
-                            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&e.body)
-                                && let (Some(id), Some(c)) = (
-                                    v.get("tool_call_id").and_then(|x| x.as_str()),
-                                    v.get("content").and_then(|x| x.as_str()),
-                                )
-                            {
-                                restored_logs.push(format!("[tool {id}] {c}"));
-                                ChatMessage::tool_result(id, c)
-                            } else {
-                                restored_logs.push(format!("[codemode] {}", e.body));
-                                ChatMessage::new("user", format!("[codemode_result]\n{}", e.body))
-                            }
-                        }
-                        TranscriptKind::SystemNotice => {
-                            restored_logs.push(e.body.clone());
-                            ChatMessage::new("user", e.body)
-                        }
-                    };
-                    m.scrub_in_place(&scrubber);
-                    messages.push(m);
-                }
-                for tc in unanswered_tail_tool_calls(&messages) {
-                    let msg_txt = "[interrupted before tool result]";
-                    let _ = ledger.append_transcript(
-                        &sid,
-                        TranscriptKind::ToolResult,
-                        &serde_json::json!({"tool_call_id": tc.id, "content": msg_txt}).to_string(),
-                    );
-                    let mut tm = ChatMessage::tool_result(tc.id, msg_txt);
-                    tm.scrub_in_place(&scrubber);
-                    messages.push(tm);
-                }
+                restore_transcript_messages(
+                    entries,
+                    &scrubber,
+                    &mut messages,
+                    Some(&mut restored_logs),
+                );
+                let r = "[interrupted before tool result]";
+                repair_restored_tail(ledger, &sid, &mut messages, &scrubber, r);
             } else if let Ok(wl) = ledger.render_working_ledger(&sid)
                 && wl.contains("- [#")
             {
@@ -2537,31 +2489,11 @@ impl LiveSession {
         if let Some(rb) = reasoning.as_mut() {
             rb.scrub_in_place(&self.scrubber);
         }
-        let scrubbed_text = self.scrubber.scrub_cow(&resp.text);
-        let asst_body = encode_assistant_transcript_body(&scrubbed_text, reasoning.as_ref());
-        let tc_json = (!resp.tool_calls.is_empty())
-            .then(|| serde_json::to_string(&resp.tool_calls).ok())
-            .flatten();
-        let mut tr: Vec<(TranscriptKind, &str)> = Vec::new();
         if !resp.tool_calls.is_empty() || !resp.text.trim().is_empty() {
-            tr.push((TranscriptKind::Assistant, asst_body.as_str()));
-        }
-        if let Some(ref j) = tc_json {
-            tr.push((TranscriptKind::ToolCall, j.as_str()));
-        }
-        if !tr.is_empty() {
-            l.append_transcript_batch(&self.sid, &tr)?;
-        }
-        if !resp.tool_calls.is_empty() {
-            self.push_message(ChatMessage::assistant_with_reasoning(
-                resp.text.clone(),
-                resp.tool_calls.clone(),
-                reasoning,
-            ));
-        } else if !resp.text.trim().is_empty() {
-            self.push_message(
-                ChatMessage::new("assistant", resp.text.clone()).with_reasoning(reasoning),
-            );
+            let (t, c) = (resp.text.clone(), resp.tool_calls.clone());
+            let msg = ChatMessage::assistant_with_reasoning(t, c, reasoning);
+            persist_session_messages(l, &self.sid, std::slice::from_ref(&msg), &self.scrubber)?;
+            self.push_message(msg);
         }
         Ok(())
     }
@@ -2574,16 +2506,17 @@ impl LiveSession {
         _in_m: f64,
         _c_m: f64,
     ) -> bool {
-        let mut req = LlmRequest::auto(self.messages.clone(), true);
-        req.tools = self.wire_tools_value();
-        let byte_est = estimate_request_prompt_tokens(&req);
-        self.prev_msg_tokens = byte_est;
+        if ctx_max == 0 {
+            return false;
+        }
         let wp = if prompt_tokens > 0 {
             prompt_tokens as usize
         } else {
-            byte_est
+            let mut req = LlmRequest::auto(self.messages.clone(), true);
+            req.tools = self.wire_tools_value();
+            estimate_request_prompt_tokens(&req)
         };
-        ctx_max > 0 && wp >= (ctx_max * 85) / 100
+        wp >= (ctx_max * 85) / 100
     }
     pub(crate) fn settle_tool_batch(
         &mut self,
@@ -2630,19 +2563,18 @@ impl LiveSession {
                 out_s.push_str(ft);
             }
             let clean = self.scrubber.scrub_cow(&out_s).into_owned();
-            if let Some(id) = tc_id {
-                tr.push((
-                    TranscriptKind::ToolResult,
+            let (row, msg) = match tc_id {
+                Some(id) => (
                     serde_json::json!({"tool_call_id": id, "content": clean}).to_string(),
-                ));
-                self.push_message(ChatMessage::tool_result(id, clean));
-            } else {
-                tr.push((TranscriptKind::ToolResult, clean.clone()));
-                self.push_message(ChatMessage::new(
-                    "user",
-                    format!("[codemode_result]\n{clean}"),
-                ));
-            }
+                    ChatMessage::tool_result(id, clean),
+                ),
+                None => (
+                    clean.clone(),
+                    ChatMessage::new("user", format!("[codemode_result]\n{clean}")),
+                ),
+            };
+            tr.push((TranscriptKind::ToolResult, row));
+            self.push_message(msg);
         }
         if !tr.is_empty() {
             let refs: Vec<_> = tr.iter().map(|(k, s)| (*k, s.as_str())).collect();
@@ -2870,6 +2802,124 @@ pub(crate) fn settle_approval_decision(
         }
     }
 }
+pub(crate) fn restore_transcript_messages(
+    entries: Vec<TranscriptEntry>,
+    sc: &SecretScrubber,
+    out: &mut Vec<ChatMessage>,
+    mut logs: Option<&mut Vec<String>>,
+) {
+    let mut log = |s| {
+        if let Some(l) = logs.as_deref_mut() {
+            l.push(s);
+        }
+    };
+    for e in entries {
+        let mut m = match e.kind {
+            TranscriptKind::User | TranscriptKind::SystemNotice => {
+                let p = if e.kind == TranscriptKind::User {
+                    "> "
+                } else {
+                    ""
+                };
+                log(format!("{p}{}", e.body));
+                ChatMessage::new("user", e.body)
+            }
+            TranscriptKind::Assistant => {
+                let (c, r) = decode_assistant_transcript_body(&e.body);
+                if !c.is_empty() {
+                    log(c.clone());
+                }
+                ChatMessage::new("assistant", c).with_reasoning(r)
+            }
+            TranscriptKind::ToolCall => {
+                let tcs: Vec<WireToolCall> = serde_json::from_str(&e.body).unwrap_or_default();
+                if tcs.is_empty() {
+                    continue;
+                }
+                if let Some(l) = out
+                    .last_mut()
+                    .filter(|m| m.role == "assistant" && m.tool_calls.is_empty())
+                {
+                    (l.tool_calls, l.scrubbed) = (tcs, false);
+                    l.scrub_in_place(sc);
+                    continue;
+                }
+                ChatMessage::assistant_tool_calls("", tcs)
+            }
+            TranscriptKind::ToolResult => {
+                if let Ok(mut m) = serde_json::from_str::<BTreeMap<String, String>>(&e.body)
+                    && let (Some(id), Some(c)) = (m.remove("tool_call_id"), m.remove("content"))
+                {
+                    log(format!("[tool {id}] {c}"));
+                    ChatMessage::tool_result(id, c)
+                } else {
+                    log(format!("[codemode] {}", e.body));
+                    ChatMessage::new("user", format!("[codemode_result]\n{}", e.body))
+                }
+            }
+        };
+        m.scrub_in_place(sc);
+        out.push(m);
+    }
+}
+
+pub(crate) fn repair_restored_tail(
+    l: &mut DurableStepLedger,
+    sid: &str,
+    msgs: &mut Vec<ChatMessage>,
+    sc: &SecretScrubber,
+    r: &str,
+) {
+    let mut ms: Vec<_> = unanswered_tail_tool_calls(msgs)
+        .into_iter()
+        .map(|tc| ChatMessage::tool_result(tc.id, r))
+        .collect();
+    let _ = persist_session_messages(l, sid, &ms, sc);
+    ms.iter_mut().for_each(|m| m.scrub_in_place(sc));
+    msgs.extend(ms);
+}
+
+pub(crate) fn persist_session_messages(
+    l: &mut DurableStepLedger,
+    sid: &str,
+    msgs: &[ChatMessage],
+    sc: &SecretScrubber,
+) -> Result<()> {
+    let mut rows = Vec::new();
+    for m in msgs {
+        let mut sm = m.clone();
+        sm.scrub_in_place(sc);
+        match sm.role.as_str() {
+            "user" => rows.push((TranscriptKind::User, sm.content)),
+            "assistant" => {
+                let (tc, r) = (&sm.tool_calls, sm.reasoning.as_ref());
+                if !tc.is_empty() || !sm.content.trim().is_empty() || r.is_some() {
+                    rows.push((
+                        TranscriptKind::Assistant,
+                        encode_assistant_transcript_body(&sm.content, r),
+                    ));
+                }
+                if !tc.is_empty()
+                    && let Ok(j) = serde_json::to_string(tc)
+                {
+                    rows.push((TranscriptKind::ToolCall, j));
+                }
+            }
+            "tool" => {
+                let id = sm.tool_call_id.as_deref().unwrap_or("");
+                let j = serde_json::json!({"tool_call_id": id, "content": sm.content}).to_string();
+                rows.push((TranscriptKind::ToolResult, j));
+            }
+            _ => {}
+        }
+    }
+    let refs: Vec<_> = rows.iter().map(|(k, s)| (*k, s.as_str())).collect();
+    if !refs.is_empty() {
+        l.append_transcript_batch(sid, &refs)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn unanswered_tail_tool_calls(messages: &[ChatMessage]) -> Vec<WireToolCall> {
     let mut answered = BTreeSet::new();
     let mut i = messages.len();
@@ -2896,26 +2946,17 @@ pub(crate) fn emit_rejected_tool_results(
     live: &mut LiveSession,
     l: &mut DurableStepLedger,
     tcs: &[WireToolCall],
-    reason: &str,
+    r: &str,
 ) {
-    for tc in tcs {
-        let _ = l.append_transcript(
-            &live.sid,
-            TranscriptKind::ToolResult,
-            &serde_json::json!({"tool_call_id": tc.id, "content": reason}).to_string(),
-        );
-        live.push_message(ChatMessage::tool_result(tc.id.clone(), reason));
-    }
+    let ms: Vec<_> = tcs
+        .iter()
+        .map(|tc| ChatMessage::tool_result(tc.id.clone(), r))
+        .collect();
+    let _ = persist_session_messages(l, &live.sid, &ms, &live.scrubber);
+    ms.into_iter().for_each(|m| live.push_message(m));
 }
-pub(crate) fn repair_tail_tool_calls(
-    live: &mut LiveSession,
-    l: &mut DurableStepLedger,
-    reason: &str,
-) {
-    let tcs = unanswered_tail_tool_calls(&live.messages);
-    if !tcs.is_empty() {
-        emit_rejected_tool_results(live, l, &tcs, reason);
-    }
+pub(crate) fn repair_tail_tool_calls(live: &mut LiveSession, l: &mut DurableStepLedger, r: &str) {
+    repair_restored_tail(l, &live.sid, &mut live.messages, &live.scrubber, r);
 }
 pub(crate) fn format_human_tool_log_hud(
     name: &str,
@@ -3131,45 +3172,9 @@ pub(crate) fn perform_tui_session_fork(
     )?;
     live.messages.truncate(1);
     if let Ok(entries) = l.load_session_transcript(&new_sid) {
-        for e in entries {
-            let m = match e.kind {
-                TranscriptKind::User | TranscriptKind::SystemNotice => {
-                    ChatMessage::new("user", e.body)
-                }
-                TranscriptKind::Assistant => {
-                    let (c, r) = decode_assistant_transcript_body(&e.body);
-                    ChatMessage::new("assistant", c).with_reasoning(r)
-                }
-                TranscriptKind::ToolCall => {
-                    let tcs: Vec<WireToolCall> = serde_json::from_str(&e.body).unwrap_or_default();
-                    if tcs.is_empty() {
-                        continue;
-                    }
-                    if let Some(last) = live
-                        .messages
-                        .last_mut()
-                        .filter(|m| m.role == "assistant" && m.tool_calls.is_empty())
-                    {
-                        last.tool_calls = tcs;
-                        continue;
-                    }
-                    ChatMessage::assistant_tool_calls("", tcs)
-                }
-                TranscriptKind::ToolResult => {
-                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&e.body)
-                        && let (Some(id), Some(c)) = (
-                            v.get("tool_call_id").and_then(|x| x.as_str()),
-                            v.get("content").and_then(|x| x.as_str()),
-                        )
-                    {
-                        ChatMessage::tool_result(id, c)
-                    } else {
-                        ChatMessage::new("user", format!("[codemode_result]\n{}", e.body))
-                    }
-                }
-            };
-            live.push_message(m);
-        }
+        let mut msgs = Vec::new();
+        restore_transcript_messages(entries, &live.scrubber, &mut msgs, None);
+        msgs.into_iter().for_each(|m| live.push_message(m));
     }
     repair_tail_tool_calls(live, l, "[forked before tool result]");
     live.turn0_sent = live.messages.len() > 1;
@@ -3485,20 +3490,11 @@ impl LiveSession {
             .or_else(|| self.effective_role(cfg).ok())?;
         let provider = cfg.providers.get(&role.provider)?.clone();
         let api_key = cfg.resolve_api_key(&role.provider).ok()?;
-        let mut base = self.messages.clone();
-        if base
-            .last()
-            .is_some_and(|m| m.role == "assistant" && !m.tool_calls.is_empty())
-        {
-            base.pop();
-        }
         let parent = SwarmParentContext {
             repo,
             session_id: self.sid.clone(),
             epoch_id: self.env.epoch_id,
             epoch_header_sha256: self.env.epoch_header_sha256(),
-            base_messages: base,
-            wire_tools: self.wire_tools_value(),
             system_prompt: self.env.system_prompt.clone(),
             mcp: self.mcp.clone(),
             mcp_invoker: self.mcp_invoker.clone(),
@@ -3585,19 +3581,23 @@ fn expand_at_mentions(repo: &Path, scrubber: &SecretScrubber, prompt: &str) -> S
         if path_part.is_empty() || path_part.contains("..") || is_internal_read_blocked(path_part) {
             continue;
         }
-        let low = path_part.to_ascii_lowercase();
-        if CREDENTIAL_DENY_PATTERNS.iter().any(|p| low.contains(p))
-            && !low.ends_with(".example")
-            && !low.ends_with(".sample")
-        {
-            continue;
-        }
         let full = repo.join(path_part);
         if let Ok(cf) = full.canonicalize()
-            && cf.starts_with(&canon_root)
+            && let Ok(crel_p) = cf.strip_prefix(&canon_root)
             && cf.is_file()
-            && let Ok(txt) = std::fs::read_to_string(&cf)
         {
+            let crel = crel_p.to_string_lossy().replace('\\', "/");
+            if is_internal_read_blocked(&crel) || is_credential_denied_path(&crel) {
+                continue;
+            }
+            let mut raw_b = Vec::new();
+            let ok = std::fs::File::open(&cf).and_then(|f| {
+                std::io::Read::read_to_end(&mut std::io::Read::take(f, 4097), &mut raw_b)
+            });
+            if ok.is_err() {
+                continue;
+            }
+            let txt = String::from_utf8_lossy(&raw_b);
             let cap = &txt[..floor_utf8(&txt, 4096)];
             attached.push(format!("[@attached {path_part}]\n{}", scrubber.scrub(cap)));
             if attached.len() >= 4 {

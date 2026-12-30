@@ -151,11 +151,6 @@ async fn run_detached_agent(
         session_id: sid.to_string(),
         epoch_id: 1,
         epoch_header_sha256: String::new(),
-        base_messages: Vec::new(),
-        wire_tools: Some(Value::Array(evitern_runtime::native_wire_tool_schemas(
-            false,
-            cfg!(feature = "codemode"),
-        ))),
         system_prompt: BUILTIN_SYSTEM_PROMPT.into(),
         mcp: mcp.clone(),
         mcp_invoker: None,
@@ -388,17 +383,31 @@ pub(crate) async fn start_daemon(cfg: Config, repo: PathBuf, db: PathBuf) -> Res
 }
 
 pub(crate) fn load_daemon_info(repo: &Path) -> Result<DaemonInfo> {
-    let p = repo.join(".evitern/daemon.json");
-    let raw =
-        std::fs::read_to_string(p).map_err(|e| EviternError::Config(format!("daemon: {e}")))?;
-    Ok(serde_json::from_str(&raw)?)
+    let raw = std::fs::read_to_string(repo.join(".evitern/daemon.json"))
+        .map_err(|e| EviternError::Config(format!("daemon: {e}")))?;
+    let info: DaemonInfo = serde_json::from_str(&raw)?;
+    let sa: std::net::SocketAddr = info
+        .addr
+        .parse()
+        .map_err(|e| EviternError::Config(format!("daemon addr: {e}")))?;
+    if !sa.ip().is_loopback() {
+        return Err(EviternError::Config("daemon addr must be loopback".into()));
+    }
+    Ok(info)
 }
 
 pub(crate) async fn daemon_rpc_once(info: &DaemonInfo, req: &Value) -> Result<Value> {
-    let (r, mut w) = TcpStream::connect(&info.addr).await?.into_split();
+    use tokio::io::AsyncReadExt as _;
+    let t = Duration::from_secs(15);
+    let (r, mut w) = tokio::time::timeout(t, TcpStream::connect(&info.addr))
+        .await
+        .map_err(|_| EviternError::Runtime("daemon timeout".into()))??
+        .into_split();
     send_val(&mut w, req).await?;
     let mut line = String::new();
-    BufReader::new(r).read_line(&mut line).await?;
+    tokio::time::timeout(t, BufReader::new(r.take(1_048_577)).read_line(&mut line))
+        .await
+        .map_err(|_| EviternError::Runtime("daemon timeout".into()))??;
     Ok(serde_json::from_str(&line)?)
 }
 
