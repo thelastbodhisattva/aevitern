@@ -52,13 +52,13 @@ Download archives from [GitHub Releases](https://github.com/thelastbodhisattva/a
 
 | Platform | Archive |
 | --- | --- |
-| Windows (x64) | `evitern-v1.2.0-windows-x64.zip` |
-| Windows (ARM64) | `evitern-v1.2.0-windows-arm64.zip` |
-| macOS (Apple Silicon) | `evitern-v1.2.0-macos-apple-silicon.tar.gz` |
-| macOS (Intel x64) | `evitern-v1.2.0-macos-intel.tar.gz` |
-| Linux (x64) | `evitern-v1.2.0-linux-x64.tar.gz` |
-| Linux (x64 static musl) | `evitern-v1.2.0-linux-x64-musl.tar.gz` |
-| Linux (ARM64) | `evitern-v1.2.0-linux-arm64.tar.gz` |
+| Windows (x64) | `evitern-v1.2.1-windows-x64.zip` |
+| Windows (ARM64) | `evitern-v1.2.1-windows-arm64.zip` |
+| macOS (Apple Silicon) | `evitern-v1.2.1-macos-apple-silicon.tar.gz` |
+| macOS (Intel x64) | `evitern-v1.2.1-macos-intel.tar.gz` |
+| Linux (x64) | `evitern-v1.2.1-linux-x64.tar.gz` |
+| Linux (x64 static musl) | `evitern-v1.2.1-linux-x64-musl.tar.gz` |
+| Linux (ARM64) | `evitern-v1.2.1-linux-arm64.tar.gz` |
 
 ### From Source or crates.io
 
@@ -178,7 +178,7 @@ url = "https://mcp.example.com/rpc"
 
 - **Frozen Prefix & Tri-Provider KV Parity (`kv_cache.rs`, `transport.rs`, `thinking.rs`):** Serializes prompts as `[tools][system][frozen_memory_view][conversation_tail]` under `PrefixInvarianceGuard` and `blake3::Hasher` (`hash_hdr` / `feed_blk`). Preserves `thinking`/`redacted_thinking` blocks across prior Anthropic turns (4-slot `cache_control`, opt-in `ttl: "1h"`, adaptive thinking, matching keep-alive payloads), round-trips OpenAI `/v1/responses` `encrypted_content` with flat tool schemas, and round-trips Native Gemini `cachedContent` + `thoughtSignature`.
 - **OptChat v2 Endless Session & Background `/dream` Consolidation (`optchat.rs`, `ledger.rs`, `session_engine.rs`, `tui.rs`):** Distills older turns in the background at `70%` context (`ShadowCompactionFsm`) via `resolve_scout_binding` (`system1 -> worker -> coordinator`) without mutating the hot KV prefix. Swaps in `0 ms` at `85%` or `/compact` while preserving concurrent tail turns, falls back to Tier-1 zero-LLM deterministic folding (`fold_stale_tool_messages`) when needed, and exposes read-only `recall_history` for secret-scrubbed SQLite transcript zoom. `/dream` runs an out-of-band `roles.system1` state-machine consolidation pass (`KNOWN -> TOOLS -> PATTERN -> OP`: `NEW`, `UPDATE`, `FORGET`, `LEAVE` with anti-hedging filtering) that writes `MemoryAction::{Promote, Consolidate, Tombstone}` to SQLite and stages `MemoryEpochState::SwapReady` with `0%` mid-epoch KV drift.
-- **Polyglot Editing, LSP Deltas, `CodeMode`, and `SwarmBoard` (`patch_tx.rs`, `tools.rs`, `codemode.rs`, `lsp_client.rs`, `swarm_exec.rs`):** Atomic multi-file `tx_patch` v2 handles `create|modify|delete|rename`, CRLF preservation, minimum-common-indent rebasing, bottom-to-top hunk splicing, `scope::name` symbol selectors, and net-new LSP 3.17 diagnostic deltas (`rust-analyzer`, `gopls`, `basedpyright`/`pyright`, `vtsls`/`typescript-language-server`, `clangd`, `jdtls`, `blood lsp`). `codemode` runs behind lazy `OnceLock` QuickJS workers sharing the same Rust `HostCtx` primitives. Concurrent wave workers share dead ends and cross-file contracts mid-wave through an in-process bounded `SwarmBoard` (`tools.swarm_note(dead_end|contract|bug|note)`, `<= 32` scrubbed `240 B` notes/wave) piggybacked onto the tail of unread sibling tool results (`0` extra chat turns, `0%` KV-prefix drift).
+- **Polyglot Editing, LSP Deltas, `CodeMode`, and `SwarmBoard` (`patch_tx.rs`, `tools.rs`, `codemode.rs`, `lsp_client.rs`, `swarm_exec.rs`):** Atomic multi-file `tx_patch` v2 handles `create|modify|delete|rename`, CRLF preservation, minimum-common-indent rebasing, bottom-to-top hunk splicing, `scope::name` symbol selectors, and net-new LSP 3.17 diagnostic deltas (`rust-analyzer`, `gopls`, `basedpyright`/`pyright`, `vtsls`/`typescript-language-server`, `clangd`, `jdtls`, `blood lsp`). `codemode` runs behind lazy `OnceLock` QuickJS workers sharing the same Rust `HostCtx` primitives. Concurrent wave workers share a deterministic `8 KiB` scrubbed `<shared_wave_context>` manifest in their `system` prompt (`build_shared_wave_prefix`) and exchange dead ends and cross-file contracts mid-wave through an in-process bounded `SwarmBoard` (`tools.swarm_note(dead_end|contract|bug|note)`, `<= 32` scrubbed `240 B` notes/wave) piggybacked onto the tail of unread sibling tool results (`0` extra chat turns, `0%` KV-prefix drift).
 - **Crash-Durable Ledger & Safe-by-Default Sandbox (`ledger.rs`, `sandbox.rs`, `process.rs`):** Single-commit SQLite WAL with `Safe` vs. `Unsafe -> Uncertain` replay guards, BLAKE3 CAS commits + baseline tombstones (`Ctrl-Z` greenfield undo), `ApprovalMode::WorkspaceWrite` default, credential-store read denies, destructive/network command escalation checks, Linux Landlock user-toolchain allowlists + seccomp BPF, macOS Seatbelt profiles, and Windows Job Objects.
 
 ---
@@ -253,7 +253,7 @@ Unified color-coded compilation across `v0.4.0` (**Amber**), `v0.6.0` (**Blue**)
 | Gate / Audit | Verified Outcome (Current) | Reference |
 | --- | --- | --- |
 | Static & Anti-Benchmaxxing Judge | **`26,996`** prod LoC (`<= 27,000`), `0` clippy warnings (default & minimal), `0` double locks, `0` hardcoded defaults, `0` `benchmax_hits` | [`scripts/static_judge.py`](scripts/static_judge.py) |
-| Test Suites | **`239/239`** Windows MSVC (`0` failures, `1` ignored micro-benchmark) + **`235/235`** Linux x64 WSL2 (`v1.0.0`) | [`crates/`](crates/) |
+| Test Suites | **`240/240`** Windows MSVC (`0` failures, `1` ignored micro-benchmark) + **`235/235`** Linux x64 WSL2 (`v1.0.0`) | [`crates/`](crates/) |
 | Release Footprint & Latency | **`5.01 MiB`** (`5,251,584 B`) Win (`8.67 ms` min / `9.06 ms` med `--version`, `50.62 ms` TTFI) / **`4.85 MiB`** (`5,087,024 B`, `1.31 ms` med, `v1.0.0`) Linux | [`Cargo.toml`](Cargo.toml) |
 | Bounded Model Checking (TLA+ / TLC) | **`19` specs / `25/25` TLC runs** (`570,729` generated / `106,412` distinct abstract states, **`0` violations** across finite bounds) | [`specs/tla/tlc-results.json`](specs/tla/tlc-results.json) |
 | OS Chaos & Security Hardening | **`5/5`** OS chaos tests (`0` orphan processes), 5-layer security hardening sweep, `RUSTSEC-2026-0709` (`rquickjs 0.15.0`) + `RUSTSEC-2026-0459` (`rusqlite 0.41.1`), `WorkspaceWrite` default + credential read/write denies | [`crates/evitern-cli/tests/chaos_suite.rs`](crates/evitern-cli/tests/chaos_suite.rs), [`docs/security-audit-v120.md`](docs/security-audit-v120.md), [`docs/security-audit-v040.md`](docs/security-audit-v040.md) |

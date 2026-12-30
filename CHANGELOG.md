@@ -5,6 +5,20 @@ All notable changes to `aevitern` (`evitern`) are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-30
+
+### Added
+- **Shared Wave-Prefix Caching for `spawn_agent` / `spawn_swarm` Workers (`crates/evitern-runtime/src/swarm_exec.rs`):**
+  - Added `build_shared_wave_prefix(base, repo)` building a deterministic, `SecretScrubber`-sanitized, `8 KiB` UTF-8-capped `<shared_wave_context>` workspace manifest once per wave (skipping empty greenfield directories) and sharing it across every worker `system` message via `Arc<String>` while preserving the `StickyKeyPool::new_shared` epoch routing key.
+  - Added unit test `shared_wave_prefix_is_byte_identical_scrubbed_and_sensitive_to_repo_changes`.
+
+### Changed
+- **Swarm Merge Confinement Hardening (`crates/evitern-runtime/src/swarm_exec.rs`):**
+  - Replaced hand-rolled directory creation and canonicalization checks during swarm merge with `write_confined_file(&root, &root, rel, bytes)` and a shared `check_wr` validation helper.
+
+### Verified
+- `cargo fmt --all -- --check`, `scripts/static_judge.py` (`26,996 / 27,000` prod LoC, `0` double locks, `0` benchmax hits), `cargo clippy --locked --offline` (default & `--no-default-features`, `0` warnings), and `cargo test --locked --offline --workspace` (**`240/240`** Windows MSVC PASS + `1` ignored micro-benchmark).
+
 ## [1.2.0] - 2026-12-30
 
 ### Added

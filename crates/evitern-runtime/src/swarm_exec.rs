@@ -4,8 +4,22 @@ use serde::{Deserialize, Serialize};
 use std::{collections::*, fs, path::*, sync::Arc, time::Duration};
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
+const SHARED_WAVE_PREFIX_MAX_BYTES: usize = 8 * 1024;
 pub const SWARM_BOARD_MAX_NOTES: usize = 32;
 pub const SWARM_BOARD_MAX_BODY_BYTES: usize = 240;
+
+pub(crate) fn build_shared_wave_prefix(base: &str, repo: &Path) -> String {
+    let raw = build_turn0_workspace_manifest(repo, None, "");
+    let clean = SecretScrubber::new().map(|s| s.scrub(&raw)).unwrap_or(raw);
+    let body = clean.trim();
+    if body.is_empty() || body.contains("top_level: \n") {
+        base.to_owned()
+    } else {
+        let cap = &body[..floor_utf8(body, SHARED_WAVE_PREFIX_MAX_BYTES)];
+        let sep = if base.is_empty() { "" } else { "\n\n" };
+        format!("{base}{sep}<shared_wave_context>\n{cap}\n</shared_wave_context>")
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SwarmBoardNote {
@@ -26,28 +40,27 @@ impl SwarmBoard {
         body: &str,
         sc: &SecretScrubber,
     ) -> Option<SwarmBoardNote> {
-        let k = match kind.trim().to_ascii_lowercase().as_str() {
-            "dead_end" | "contract" | "bug" => kind.trim().to_ascii_lowercase(),
-            _ => "note".into(),
+        let lk = kind.trim().to_ascii_lowercase();
+        let k = if matches!(lk.as_str(), "dead_end" | "contract" | "bug") {
+            lk
+        } else {
+            "note".into()
         };
-        let clean = sc.scrub_cow(body);
-        let one_line: String = clean.split_whitespace().collect::<Vec<_>>().join(" ");
-        if one_line.is_empty() {
-            return None;
-        }
-        let end = floor_utf8(&one_line, SWARM_BOARD_MAX_BODY_BYTES);
-        let trimmed = one_line[..end].to_owned();
-        let Ok(mut g) = self.0.lock() else {
-            return None;
-        };
-        if g.len() >= SWARM_BOARD_MAX_NOTES {
-            return None;
-        }
+        let one_line: String = sc
+            .scrub_cow(body)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut g = self
+            .0
+            .lock()
+            .ok()
+            .filter(|g| !one_line.is_empty() && g.len() < SWARM_BOARD_MAX_NOTES)?;
         let note = SwarmBoardNote {
             seq: (g.len() + 1) as u32,
             author: author.to_owned(),
             kind: k,
-            body: trimmed,
+            body: one_line[..floor_utf8(&one_line, SWARM_BOARD_MAX_BODY_BYTES)].to_owned(),
         };
         g.push(note.clone());
         Some(note)
@@ -193,6 +206,7 @@ async fn run_worker(
     p: SwarmParentContext,
     req: SubagentRequest,
     meta: (usize, String, usize, bool),
+    shared_sys: Arc<String>,
     board: SwarmBoard,
     has_peers: bool,
     dl: Option<DeadlineWatch>,
@@ -253,24 +267,27 @@ async fn run_worker(
     eng = eng.with_swarm_board(board, req.id.clone());
     let eng = Arc::new(eng);
 
-    // Tier-2 branch_and_fold: fresh isolated context window + brief + explicit file pointers
-    // (never clones parent.base_messages, preserving 0 parent prefix-hash mutation).
+    // Tier-2 branch_and_fold with shared wave prefix: identical [tools][shared_sys] across
+    // sibling workers & same-epoch spawns, while keeping 0 mutation to parent prefix.
     let mut msgs = Vec::with_capacity(2);
-    if !p.system_prompt.is_empty() {
-        msgs.push(ChatMessage::new("system", p.system_prompt.clone()));
+    if !shared_sys.is_empty() {
+        msgs.push(ChatMessage::new("system", (*shared_sys).clone()));
     }
-    let rl = format!("{:?}", req.role).to_ascii_lowercase();
-    let mut wp = req.write_paths.join(", ");
-    if wp.is_empty() {
-        wp.push_str("none (read-only)");
-    }
-    let (id, g) = (&req.id, &req.goal);
-    let peer_hint = if has_peers {
+    let wp = if req.write_paths.is_empty() {
+        "none (read-only)".to_owned()
+    } else {
+        req.write_paths.join(", ")
+    };
+    let peer = if has_peers {
         " peer_board=swarm_note(dead_end|contract|bug)"
     } else {
         ""
     };
-    let hdr = format!("[subagent id={id} role={rl} write_paths={wp}{peer_hint}]\n{g}");
+    let rl = format!("{:?}", req.role).to_ascii_lowercase();
+    let hdr = format!(
+        "[subagent id={} role={rl} write_paths={wp}{peer}]\n{}",
+        req.id, req.goal
+    );
     msgs.push(ChatMessage::new("user", hdr));
 
     let scfg = SessionConfig {
@@ -378,6 +395,7 @@ pub async fn execute_subagent_swarm_hermetic(
         }
     }
 
+    let shared_sys = Arc::new(build_shared_wave_prefix(&parent.system_prompt, &root));
     let hdr = parent.epoch_header_sha256.clone();
     let pool = StickyKeyPool::new_shared(parent.epoch_id, hdr, requests.len().clamp(1, 16))?;
     let key = pool.prompt_cache_key().to_owned();
@@ -396,7 +414,11 @@ pub async fn execute_subagent_swarm_hermetic(
         next_i += wave.len();
         let mut js = tokio::task::JoinSet::new();
         for (wi, dms) in wave {
-            let (pc, rc) = (parent.clone(), requests[wi].clone());
+            let (pc, rc, sc) = (
+                parent.clone(),
+                requests[wi].clone(),
+                Arc::clone(&shared_sys),
+            );
             let (kc, bc, dc) = (key.clone(), board.clone(), dl.cloned());
             js.spawn(async move {
                 if dms > 0 {
@@ -416,6 +438,7 @@ pub async fn execute_subagent_swarm_hermetic(
                     pc,
                     rc,
                     (wi, kc, max_turns_per_worker, hermetic),
+                    sc,
                     bc,
                     has_peers,
                     dc,
@@ -444,36 +467,33 @@ pub async fn execute_subagent_swarm_hermetic(
         FileMap::new(),
         BTreeSet::new(),
     );
+    let check_wr = |req: &SubagentRequest, rel: &str| -> Result<String> {
+        let norm = canonical_rel_path(rel)?;
+        if !req.role.is_write_capable() || !is_path_allowed(&norm, &req.write_paths) {
+            return Err(deny(norm));
+        }
+        Ok(norm)
+    };
     for (i, req) in requests.iter().enumerate() {
         let Some((_, rep, _, writes, dels)) = results.remove(&i) else {
             reports.push(fail_run(i, req, "worker missing").1);
             continue;
         };
         for (rel, bytes) in writes {
-            let norm = canonical_rel_path(&rel)?;
-            if !req.role.is_write_capable() || !is_path_allowed(&norm, &req.write_paths) {
-                return Err(deny(norm));
-            }
+            let norm = check_wr(req, &rel)?;
             if merged.insert(norm.clone(), bytes).is_some() {
                 return Err(conf(norm, "overlap"));
             }
         }
         for rel in dels {
-            let norm = canonical_rel_path(&rel)?;
-            if !req.role.is_write_capable() || !is_path_allowed(&norm, &req.write_paths) {
-                return Err(deny(norm));
-            }
-            merged_deletes.insert(norm);
+            merged_deletes.insert(check_wr(req, &rel)?);
         }
         reports.push(rep);
     }
 
-    let mut merged_files: Vec<String> = merged.keys().cloned().collect();
-    for d in &merged_deletes {
-        if !merged.contains_key(d) {
-            merged_files.push(d.clone());
-        }
-    }
+    let mut merged_files: Vec<String> = merged.keys().chain(&merged_deletes).cloned().collect();
+    merged_files.sort();
+    merged_files.dedup();
     let mut cas_commit_id = None;
     if !merged.is_empty() || !merged_deletes.is_empty() {
         let mut pre: BTreeMap<String, (PathBuf, Option<Vec<u8>>)> = BTreeMap::new();
@@ -483,13 +503,6 @@ pub async fn execute_subagent_swarm_hermetic(
             let cur = fs::symlink_metadata(&dst).is_ok().then(rd).transpose()?;
             if cur.as_deref().map(b3).as_deref() != parent_hashes.get(rel).map(String::as_str) {
                 return Err(conf(rel.clone(), "drift"));
-            }
-            let has = |a: &&Path| fs::symlink_metadata(a).is_ok();
-            if let Some(d) = dst.parent().and_then(|d| d.ancestors().find(has)) {
-                let sym = fs::symlink_metadata(d)?.file_type().is_symlink();
-                if sym || !fs::canonicalize(d)?.starts_with(&root) {
-                    return Err(deny(rel.clone()));
-                }
             }
             pre.insert(rel.clone(), (dst, cur));
         }
@@ -521,21 +534,9 @@ pub async fn execute_subagent_swarm_hermetic(
             }
         };
         for (rel, bytes) in &merged {
-            let Some((dst, _)) = pre.get(rel) else {
-                continue;
-            };
-            let res = (|| -> Result<()> {
-                if let Some(d) = dst.parent() {
-                    fs::create_dir_all(d)?;
-                    if !fs::canonicalize(d)?.starts_with(&root) {
-                        return Err(deny(dst.display().to_string()));
-                    }
-                }
-                atomic_write_bytes(dst, bytes, false)
-            })();
-            if let Err(e) = res {
+            if let Err(e) = write_confined_file(&root, &root, rel, bytes) {
                 rollback(&applied_paths);
-                return Err(e);
+                return Err(EviternError::Runtime(e));
             }
             applied_paths.push(rel.clone());
         }
@@ -709,6 +710,36 @@ mod tests {
         }
         assert_eq!(board.snapshot().len(), SWARM_BOARD_MAX_NOTES);
         let _ = fs::remove_dir_all(&tmp);
+        Ok(())
+    }
+
+    #[test]
+    fn shared_wave_prefix_is_byte_identical_scrubbed_and_sensitive_to_repo_changes() -> Result<()> {
+        let tmp = std::env::temp_dir().join(format!("ev_sw_pfx_{}", unique_id()));
+        fs::create_dir_all(tmp.join("src"))?;
+        fs::write(tmp.join("src/lib.rs"), "pub fn alpha() -> i32 { 1 }\n")?;
+        fs::write(tmp.join(".env"), "API_KEY=sk-proj-secretvalue1234567890\n")?;
+
+        let sys1 = build_shared_wave_prefix("sys", &tmp);
+        let sys2 = build_shared_wave_prefix("sys", &tmp);
+        assert_eq!(sys1, sys2);
+        assert!(sys1.starts_with("sys\n\n<shared_wave_context>\n"));
+        assert!(sys1.contains("src") || sys1.contains("workspace_manifest"));
+        assert!(!sys1.contains("sk-proj-secretvalue1234567890"));
+
+        // Mutating top-level repo structure updates the shared wave prefix cleanly.
+        fs::write(tmp.join("Cargo.toml"), "[package]\nname = \"demo\"\n")?;
+        let sys3 = build_shared_wave_prefix("sys", &tmp);
+        assert_ne!(sys1, sys3);
+
+        // Empty directory falls back cleanly to base system prompt.
+        let empty = std::env::temp_dir().join(format!("ev_sw_empty_{}", unique_id()));
+        fs::create_dir_all(&empty)?;
+        let esys = build_shared_wave_prefix("sys", &empty);
+        assert_eq!(esys, "sys");
+
+        let _ = fs::remove_dir_all(&tmp);
+        let _ = fs::remove_dir_all(&empty);
         Ok(())
     }
 }

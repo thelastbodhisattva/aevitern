@@ -48,8 +48,10 @@ Production agent harnesses fail in three recurring ways: they invalidate provide
 - **Blood (`.blood`) Polyglot Parity (`lsp_client.rs`, `repo_map.rs`, `verifier.rs`):** Adds `.blood` support across `LspMux` (`blood lsp`), `repo_map` declaration parsing (`priv`, `linear`, `service`, `layer`), and incremental `blood test` selection.
 - **Sound `STAGE_A_CACHE` (`verifier.rs`):** Adds a bounded 32-entry Stage-A verdict cache keyed by `(canonical_repo_path, git_head, working_tree_snapshot_hash, cmd)`. Hashing both canonical repository path and `git rev-parse HEAD` prevents cross-repository and cross-commit collisions; non-git tree snapshots are bounded at 4 MiB. Soundness is formally verified in [`specs/tla/VerdictCacheSoundness.tla`](../specs/tla/VerdictCacheSoundness.tla).
 
-### 2.3 Lossless Headless `evitern run --resume` Replay (`v1.2.0`)
+### 2.3 Lossless Headless `evitern run --resume` Replay (`v1.2.0`) & Shared Wave-Prefix Caching (`v1.2.1`)
 Prior to `v1.2.0`, headless `evitern run --resume` appended the new user prompt before restoring prior history and omitted full `SessionEngine` tool-call/result turns, causing cold prefix drops on every phase boundary (`89.37%` warm KV across 5 phases). Sharing `restore_transcript_messages`, `persist_session_messages`, and `repair_restored_tail` between `tui.rs` and `main.rs` persists exact Turn-0 `{manifest}\n\n{prompt}` plus all tool calls and results, moving `append_transcript` after prior history loads. Across 5 chained `--resume latest` phases, warm turns retain **100% of all previous 128-token KV blocks**, cutting total turns from `49` to `25` and wall time from `257.16 s` to `126.89 s`.
+
+**`v1.2.1` Addendum (`swarm_exec.rs`):** Added `build_shared_wave_prefix` (`8 KiB` UTF-8-capped, `SecretScrubber`-sanitized `<shared_wave_context>` manifest appended once per wave to every worker `system` prompt, preserving `StickyKeyPool::new_shared` epoch routing) and replaced duplicate swarm-merge write checks with `write_confined_file` (`240/240` tests PASS, `26,996 / 27,000` prod LoC).
 
 ---
 

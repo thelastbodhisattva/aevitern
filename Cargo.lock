@@ -328,7 +328,7 @@ dependencies = [
 
 [[package]]
 name = "evitern-cli"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "crossterm",
  "evitern-core",
@@ -341,7 +341,7 @@ dependencies = [
 
 [[package]]
 name = "evitern-core"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "blake3",
  "rusqlite",
@@ -352,7 +352,7 @@ dependencies = [
 
 [[package]]
 name = "evitern-runtime"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "blake3",
  "bytes",

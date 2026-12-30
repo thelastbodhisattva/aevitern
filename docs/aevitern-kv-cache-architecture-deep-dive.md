@@ -2,7 +2,7 @@
 
 **Authors:** aevitern Contributors  
 **Date:** December 30, 2026  
-**Codebase:** `aevitern v1.2.0` (`evitern-core`, `evitern-runtime`, `evitern-cli`)  
+**Codebase:** `aevitern v1.2.1` (`evitern-core`, `evitern-runtime`, `evitern-cli`)  
 **PDF Edition:** [`aevitern-kv-cache-architecture-deep-dive.pdf`](aevitern-kv-cache-architecture-deep-dive.pdf) · **Verified Telemetry:** [`results/v120/`](../results/v120/) · **Reproducible Harness:** [`scripts/bench_subq_v15_4m.py`](../scripts/bench_subq_v15_4m.py)
 
 ---
@@ -78,8 +78,8 @@ When context reaches `soft_water_ratio = 0.70`, `ShadowCompactionFsm` transition
 ### Layer 6: Lossless `--resume` Transcript Replay (`main.rs`, `tui.rs`)
 Headless `evitern run --resume` and TUI `/resume` share `restore_transcript_messages`, `persist_session_messages`, and `repair_restored_tail`. Exact Turn-0 `{manifest}\n\n{prompt}`, assistant `tool_calls`, and `tool` result messages are restored from SQLite before appending the new user turn. This eliminates the cold-prefix drop at process restart boundaries.
 
-### Layer 7: Zero-Drift Multi-Agent Coordination (`swarm_exec.rs`)
-Isolated `branch_and_fold` subagents execute in separate contexts and return bounded summaries (`<= 4,000` tokens, head+tail `800` tokens) appended only to the parent tail. Peer workers in a wave share `dead_end`/`contract`/`bug` notes through an in-process bounded `SwarmBoard` (`<= 32` scrubbed `240 B` notes) piggybacked onto sibling tool outputs (`0` extra turns, `0%` prefix drift).
+### Layer 7: Zero-Drift Multi-Agent Coordination & Shared Wave-Prefix Caching (`swarm_exec.rs`)
+Isolated `branch_and_fold` subagents execute in separate contexts and return bounded summaries (`<= 4,000` tokens, head+tail `800` tokens) appended only to the parent tail. In `v1.2.1`, `build_shared_wave_prefix` computes a deterministic, `SecretScrubber`-sanitized, `8 KiB` UTF-8-capped `<shared_wave_context>` workspace manifest once per wave (omitted on empty greenfield directories) and appends it to every worker's `system` prompt via `Arc<String>` while preserving the `StickyKeyPool::new_shared` epoch routing key. Peer workers in a wave also share `dead_end`/`contract`/`bug` notes through an in-process bounded `SwarmBoard` (`<= 32` scrubbed `240 B` notes) piggybacked onto sibling tool outputs (`0` extra turns, `0%` prefix drift).
 
 ---
 

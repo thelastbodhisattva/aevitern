@@ -94,7 +94,7 @@
   ]
   #v(2pt)
   #text(size: 8.4pt, fill: rgb("#64748b"))[
-    `aevitern v1.2.0` · December 30, 2026 · Rust 1.89+ · `scripts/bench_subq_v15_4m.py` · `results/v120/`
+    `aevitern v1.2.1` · December 30, 2026 · Rust 1.89+ · `scripts/bench_subq_v15_4m.py` · `results/v120/`
   ]
 ]
 
@@ -133,7 +133,7 @@ Typical coding agents drop below `70%-85%` KV hit rates through seven failure mo
 - *L4 Transport Affinity & Spill Control (`kv_cache.rs`, `transport.rs`):* Pins sessions to HTTP/1.1 keep-alive sockets (`MAX_AFFINITY_CLIENTS = 32`) and sends immutable `StickyKeyPool` `prompt_cache_key` routing hints (providers do not guarantee hard replica pinning, so `KvSpillDetector` + `AdaptiveSwarmThrottle` handle spills reactively). Serializes Turn-0 warmup (`DEFAULT_TURN0_COMMIT_DELAY_MS = 1_500`), staggers swarm fanout (`1000 + 150 * worker_idx` ms), and sends break-even-gated `send_kv_keepalive` heartbeats.
 - *L5 `OptChat v2` Shadow Sawtooth (`optchat.rs`):* Spawns background `roles.system1` distillation at `soft_water_ratio = 0.70` (`0%` KV drift while `Compacting`), executes a `0 ms` atomic swap at `high_water_ratio = 0.85` keeping `keep_recent_msgs = 8` turns verbatim, and backs older turns with lossless SQLite `recall_history`.
 - *L6 Lossless `--resume` Replay (`main.rs`, `tui.rs`):* Shared `restore_transcript_messages` and `persist_session_messages` replay exact Turn-0 `{manifest}\n\n{prompt}`, tool calls, and tool results before appending the new prompt.
-- *L7 Zero-Drift Multi-Agent Coordination (`swarm_exec.rs`):* `branch_and_fold` subagents append bounded summaries (`<= 4,000` tokens) only to the parent tail; `SwarmBoard` piggybacks unread peer notes (`<= 32` scrubbed `240 B` notes) onto sibling tool results (`0` extra turns, `0%` prefix drift).
+- *L7 Zero-Drift Multi-Agent Coordination & Shared Wave-Prefix Caching (`swarm_exec.rs`):* `branch_and_fold` subagents append bounded summaries (`<= 4,000` tokens) only to the parent tail; in `v1.2.1`, `build_shared_wave_prefix` shares a deterministic `8 KiB` scrubbed `<shared_wave_context>` manifest in every worker's `system` prompt while preserving the `StickyKeyPool::new_shared` epoch key; `SwarmBoard` piggybacks unread peer notes (`<= 32` scrubbed `240 B` notes) onto sibling tool results (`0` extra turns, `0%` prefix drift).
 
 = Bounded Model Checking of KV-Cache Abstractions (TLA+ / TLC)
 
