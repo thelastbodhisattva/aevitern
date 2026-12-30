@@ -5,6 +5,26 @@ All notable changes to `aevitern` (`evitern`) are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.3] - 2026-12-30
+
+### Fixed
+- **Reasoning-Block Coverage in Live `PrefixInvarianceGuard` (`crates/evitern-runtime/src/session_engine.rs`):**
+  - Updated `chat_msg_prefix_block` to serialize all 7 wire-relevant `ChatMessage.reasoning` fields (`provider`, `model`, `redacted`, `plaintext`, `opaque_signature`, `encrypted_content`, `thought_signature`), closing the reasoning-mutation/stripping blind spot.
+  - Added regression test `prefix_guard_catches_reasoning_block_mutation_and_stripping` in `crates/evitern-runtime/tests/runtime_property_suite.rs`.
+- **Documentation & Telemetry Integrity:**
+  - Corrected Section 4.2 Direct-HTTP control rows in `docs/aevitern-kv-cache-architecture-deep-dive.md` to match `results/v120/live_subq_v15_4m_regression.json` verbatim (`241,944` / `2.31x`, `983,868` / `8.88x`, `1,967,369` / `9.98x`, `3,643,013` / `10.93x`).
+  - Added explicit `66.6661%` aggregate `T1..T3` warm-hit qualification at `3.7M` in both `.md` and `.typ`, narrowed C3 to wire-compatibility and `1`-output-token overhead (SubQ TTL > `240 s`), and synced all version headers/footers to `v1.2.3`.
+
+### Added
+- **Real OS Subprocess C2 + 4-Arm C4 Fanout Ablation & Automated Anti-Drift Gate:**
+  - Added `--c2-child` and `--c2-subprocess-and-c4-ablation` to `crates/evitern-cli/examples/live_rust_kv_and_swarm_bench.rs` and archived `results/v122/live_c2_subprocess_and_c4_ablation.json`:
+    - **C2 (Real OS Subprocess Restart, PID `5392 -> 21904`):** `99.94%` raw / `100.0%` `B=128`, `4,134.11 ms` vs. `10,957.38 ms` lossy control (`-62.3%` first post-restart request TTFT, `0` drifts, key reconstructed solely from SQLite).
+    - **C4 (4-Arm 3-Worker Ablation @ `64K`):** Full coordinated (`99.89%` sib T0, `113,309` unc, `0` spills) vs. combined warmup-and-stagger ablation (`-Leader/Stagger`: `10.85%` sib T0, `313,717` unc) vs. `-SharedKey` (`0.00%`, `338,089` unc, `2` spills) vs. `-HeaderInv` (`0.00%`, `338,149` unc, `2` spills).
+  - Added `scripts/verify_doc_numbers.py` to enforce exact JSON-to-doc parity, version stamp sync, `0` em dashes, and `0` broken local links.
+
+### Verified
+- `scripts/verify_doc_numbers.py` (`version=v1.2.3`, `0` stale numbers, `0` em dashes, `0` broken links), `cargo fmt --all -- --check`, `scripts/static_judge.py` (`26,997 / 27,000` prod LoC), `cargo clippy --locked --offline` (`0` warnings), and `cargo test --locked --offline --workspace` (`100%` PASS).
+
 ## [1.2.2] - 2026-12-30
 
 ### Fixed

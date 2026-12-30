@@ -2651,3 +2651,63 @@ fn optchat_prefix_remains_frozen_during_shadow_compaction() -> evitern_core::Res
     assert!(blame.is_some_and(|b| b.block_index == Some(0)));
     Ok(())
 }
+
+#[test]
+fn prefix_guard_catches_reasoning_block_mutation_and_stripping() {
+    use evitern_core::{PrefixInvarianceGuard, PromptEnvelope, ReasoningBlock};
+    use evitern_runtime::{ChatMessage, chat_msg_prefix_block};
+
+    let base_rb = ReasoningBlock {
+        provider: "anthropic".into(),
+        model: "claude-opus".into(),
+        plaintext: Some("step 1".into()),
+        opaque_signature: Some("sig_abc".into()),
+        redacted: false,
+        encrypted_content: Some("enc_xyz".into()),
+        thought_signature: Some("tsig_123".into()),
+    };
+    let mut msg = ChatMessage::new("assistant", "answer");
+    msg.reasoning = Some(base_rb.clone());
+    let mk = |m: &ChatMessage| PromptEnvelope {
+        session_id: "s".into(),
+        epoch_id: 1,
+        tools_json: "[]".into(),
+        system_prompt: "sys".into(),
+        frozen_memory_view: String::new(),
+        sealed_optchat_blocks: vec![chat_msg_prefix_block(m)],
+        raw_followup: Vec::new(),
+    };
+    let e0 = mk(&msg);
+    let mut g = PrefixInvarianceGuard::new(1, e0.epoch_header_sha256());
+    assert!(g.verify_detailed(&e0).is_ok());
+
+    let mutations: Vec<Option<ReasoningBlock>> = vec![
+        None,
+        Some(ReasoningBlock {
+            plaintext: Some("step 2".into()),
+            ..base_rb.clone()
+        }),
+        Some(ReasoningBlock {
+            opaque_signature: Some("sig_mut".into()),
+            ..base_rb.clone()
+        }),
+        Some(ReasoningBlock {
+            encrypted_content: Some("enc_mut".into()),
+            ..base_rb.clone()
+        }),
+        Some(ReasoningBlock {
+            thought_signature: Some("tsig_mut".into()),
+            ..base_rb.clone()
+        }),
+        Some(ReasoningBlock {
+            redacted: true,
+            ..base_rb.clone()
+        }),
+    ];
+    for mutated_rb in mutations {
+        let mut m2 = msg.clone();
+        m2.reasoning = mutated_rb;
+        let blame = g.verify_detailed(&mk(&m2)).err();
+        assert!(blame.is_some_and(|b| b.block_index == Some(0)));
+    }
+}

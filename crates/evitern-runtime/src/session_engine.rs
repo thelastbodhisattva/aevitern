@@ -293,9 +293,6 @@ impl SessionEngine {
     }
 
     /// Tier-1 zero-LLM deterministic observation folding at epoch rollover / high-water trigger.
-    /// Replaces superseded stale tool outputs with compact `[folded: ...]` stubs while retaining
-    /// the last `>= 8` active messages verbatim; returns `skip_llm_compaction = true` when
-    /// deterministic clearing frees `>= 35%` of total message bytes.
     pub fn compact_stale_tool_results(&mut self, keep_recent: usize) -> Tier1FoldResult {
         let res = fold_stale_tool_messages(&mut self.messages, self.epoch, keep_recent);
         if res.folded_count > 0 {
@@ -478,15 +475,30 @@ pub fn chat_msg_prefix_block(m: &ChatMessage) -> PrefixBlock {
     for tc in &m.tool_calls {
         let _ = write!(c, "\0tc:{}:{}:{}", tc.id, tc.name, tc.arguments);
     }
+    if let Some(r) = &m.reasoning {
+        let _ = write!(
+            c,
+            "\0rb:{}:{}:{}",
+            r.provider,
+            r.model,
+            u8::from(r.redacted)
+        );
+        for f in [
+            &r.plaintext,
+            &r.opaque_signature,
+            &r.encrypted_content,
+            &r.thought_signature,
+        ] {
+            let _ = write!(c, "\0{f:?}");
+        }
+    }
     PrefixBlock {
         label: m.role.clone(),
         content: c,
     }
 }
 
-/// Atomically swaps `messages[1..cut]` (where `cut = swap.covered_until_msg_idx.min(messages.len())`)
-/// with ONE semantic `[optchat_epoch_summary]` message while preserving ALL tail messages `cut..`
-/// added during shadow compaction verbatim and refreshing `messages[0]` with `refreshed_system`.
+/// Atomically swaps `messages[1..cut]` with one `[optchat_epoch_summary]` while preserving tail messages.
 pub fn apply_ready_shadow_swap(
     messages: &mut Vec<ChatMessage>,
     swap: &ShadowSwapPayload,

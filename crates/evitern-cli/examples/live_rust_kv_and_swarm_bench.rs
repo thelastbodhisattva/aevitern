@@ -1406,22 +1406,428 @@ async fn run_scenario_c(api_key: String) -> Result<()> {
     Ok(())
 }
 
+async fn run_c2_child(api_key: String, db_path: &str, sid: &str, mode: &str) -> Result<()> {
+    let child_pid = std::process::id();
+    let (provider, role) = subq_provider_and_role();
+    let tr = LlmTransport::new()?.with_sse_idle_timeouts(180_000, 90_000);
+    let ledger = DurableStepLedger::open(Path::new(db_path))?;
+    let entries = ledger.load_session_transcript(sid)?;
+    let sys = if mode == "lossy" {
+        format!("{SYSTEM_PROMPT}\n[resumed_at=subprocess_restart]")
+    } else {
+        SYSTEM_PROMPT.to_owned()
+    };
+    let mut msgs = vec![ChatMessage::new("system", sys.clone())];
+    for e in entries {
+        let r = match e.kind {
+            TranscriptKind::User => "user",
+            TranscriptKind::Assistant => "assistant",
+            _ => continue,
+        };
+        msgs.push(ChatMessage::new(r, e.body));
+    }
+    let mut guard_drifts = 0u64;
+    let (cache_key, reconstructed_key) = if mode == "lossless" {
+        let env0 = make_plain_env(sid, 1, &sys, &msgs);
+        let hdr = env0.epoch_header_sha256();
+        let mut guard = PrefixInvarianceGuard::new(1, hdr.clone());
+        if guard.verify_detailed(&env0).is_err() {
+            guard_drifts += 1;
+        }
+        msgs.push(ChatMessage::new(
+            "user",
+            "Post-OS-subprocess-restart check. Reply ONLY: C2_SUB_T1",
+        ));
+        if guard
+            .verify_detailed(&make_plain_env(sid, 1, &sys, &msgs))
+            .is_err()
+        {
+            guard_drifts += 1;
+        }
+        let pool = StickyKeyPool::new(sid.to_owned(), 1, hdr, 1)?;
+        let k = pool.prompt_cache_key().to_owned();
+        (Some(k.clone()), Some(k))
+    } else {
+        msgs.push(ChatMessage::new(
+            "user",
+            "Post-OS-subprocess-restart check. Reply ONLY: C2_SUB_T1",
+        ));
+        (None, None)
+    };
+    let (resp, ttft_ms, _) = send_turn(
+        &tr,
+        &provider,
+        &role,
+        &api_key,
+        &msgs,
+        cache_key.as_deref(),
+        64,
+    )
+    .await?;
+    let raw_hit =
+        (resp.usage.cached_tokens as f64 / resp.usage.prompt_tokens.max(1) as f64) * 100.0;
+    let out = json!({
+        "child_pid": child_pid,
+        "prompt_tokens": resp.usage.prompt_tokens,
+        "cached_tokens": resp.usage.cached_tokens,
+        "raw_hit_pct": r2(raw_hit),
+        "ttft_ms": r2(ttft_ms),
+        "guard_drifts": guard_drifts,
+        "reconstructed_key": reconstructed_key,
+    });
+    println!("{}", serde_json::to_string(&out)?);
+    Ok(())
+}
+
+async fn run_c2_real_subprocess(
+    files: &[(String, String)],
+    provider: &ProviderConfig,
+    role: &RoleBinding,
+    api_key: &str,
+) -> Result<Value> {
+    let parent_pid = std::process::id();
+    let exe = std::env::current_exe()?;
+    let run_arm = |mode: &str| {
+        let exe = exe.clone();
+        let files = files.to_vec();
+        let provider = provider.clone();
+        let role = role.clone();
+        let api_key = api_key.to_owned();
+        let mode = mode.to_owned();
+        async move {
+            let salt = format!("c2sub-{mode}-{}", unique_id());
+            let corpus = build_salted_corpus(&files, 250_000, &salt);
+            let sid = format!("sc-c2sub-{salt}");
+            let db_path = std::env::temp_dir().join(format!("ev_c2sub_{salt}.sqlite"));
+            let user0 = format!("{corpus}\n\nPrime real subprocess restart. Reply ONLY: C2_SUB_T0");
+            let msgs0 = vec![
+                ChatMessage::new("system", SYSTEM_PROMPT),
+                ChatMessage::new("user", user0.clone()),
+            ];
+            let env0 = make_plain_env(&sid, 1, SYSTEM_PROMPT, &msgs0);
+            let hdr = env0.epoch_header_sha256();
+            let parent_key = if mode == "lossless" {
+                Some(
+                    StickyKeyPool::new(sid.clone(), 1, hdr.clone(), 1)?
+                        .prompt_cache_key()
+                        .to_owned(),
+                )
+            } else {
+                None
+            };
+            let (resp0, ttft0, _) = {
+                let tr0 = LlmTransport::new()?.with_sse_idle_timeouts(180_000, 90_000);
+                send_turn(
+                    &tr0,
+                    &provider,
+                    &role,
+                    &api_key,
+                    &msgs0,
+                    parent_key.as_deref(),
+                    64,
+                )
+                .await?
+            };
+            {
+                let mut ledger = DurableStepLedger::open(&db_path)?;
+                ledger.admit_session(&sid, &format!("req-{salt}"), &hdr)?;
+                ledger.append_transcript(&sid, TranscriptKind::User, &user0)?;
+                ledger.append_transcript(&sid, TranscriptKind::Assistant, &resp0.text)?;
+            }
+            let out = Command::new(&exe)
+                .args(["--c2-child", &db_path.to_string_lossy(), &sid, &mode])
+                .env("AEVITERN_LIVE_API_KEY", &api_key)
+                .output()?;
+            let _ = fs::remove_file(&db_path);
+            if !out.status.success() {
+                return Err(EviternError::Runtime(format!(
+                    "c2-child ({mode}) failed: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                )));
+            }
+            let child_json: Value = serde_json::from_slice(&out.stdout)?;
+            let child_pid = child_json["child_pid"].as_u64().unwrap_or(0) as u32;
+            let cached = child_json["cached_tokens"].as_u64().unwrap_or(0);
+            let b128 = b128_retention_pct(resp0.usage.prompt_tokens, cached);
+            let key_match = parent_key
+                .as_deref()
+                .zip(child_json["reconstructed_key"].as_str())
+                .is_some_and(|(a, b)| a == b);
+            Ok::<Value, EviternError>(json!({
+                "parent_pid": parent_pid,
+                "child_pid": child_pid,
+                "distinct_os_process": child_pid != 0 && child_pid != parent_pid,
+                "reconstructed_key_matches_parent": key_match,
+                "t0_prompt_tokens": resp0.usage.prompt_tokens,
+                "t0_ttft_ms": r2(ttft0),
+                "post_restart_prompt_tokens": child_json["prompt_tokens"],
+                "post_restart_cached_tokens": cached,
+                "post_restart_raw_hit_pct": child_json["raw_hit_pct"],
+                "post_restart_b128_retention_pct": r2(b128),
+                "post_restart_ttft_ms": child_json["ttft_ms"],
+                "guard_drifts": child_json["guard_drifts"],
+            }))
+        }
+    };
+    let lossless = run_arm("lossless").await?;
+    let lossy = run_arm("lossy").await?;
+    eprintln!(
+        "[fullproof C2] OS subprocess restart (pid {}->{}) Aevitern={}% (B128={}%, ttft={}ms) vs Lossy={}% (B128={}%, ttft={}ms)",
+        lossless["parent_pid"],
+        lossless["child_pid"],
+        lossless["post_restart_raw_hit_pct"],
+        lossless["post_restart_b128_retention_pct"],
+        lossless["post_restart_ttft_ms"],
+        lossy["post_restart_raw_hit_pct"],
+        lossy["post_restart_b128_retention_pct"],
+        lossy["post_restart_ttft_ms"]
+    );
+    Ok(json!({
+        "aevitern_subprocess_lossless": lossless,
+        "lossy_subprocess_control": lossy,
+    }))
+}
+
+async fn run_c4_single_factor_ablation(
+    files: &[(String, String)],
+    provider: &ProviderConfig,
+    role: &RoleBinding,
+    api_key: &str,
+) -> Result<Value> {
+    let tr = LlmTransport::new()?.with_sse_idle_timeouts(180_000, 90_000);
+    let stagger = WarmupState::propagation_stagger_ms(0);
+    let run_w = |tr: LlmTransport,
+                 prov: ProviderConfig,
+                 role: RoleBinding,
+                 api: String,
+                 sys: String,
+                 key: Option<String>,
+                 wid: usize,
+                 delay_ms: u64| async move {
+        if delay_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        }
+        let mut msgs = vec![
+            ChatMessage::new("system", sys),
+            ChatMessage::new(
+                "user",
+                format!("[worker={wid}] Turn 0 ablation check. Reply ONLY: A{wid}_T0"),
+            ),
+        ];
+        let (r0, _, _) = send_turn(&tr, &prov, &role, &api, &msgs, key.as_deref(), 48).await?;
+        msgs.push(ChatMessage::new("assistant", r0.text));
+        msgs.push(ChatMessage::new(
+            "user",
+            format!("[worker={wid}] Turn 1 ablation check. Reply ONLY: A{wid}_T1"),
+        ));
+        let (r1, _, _) = send_turn(&tr, &prov, &role, &api, &msgs, key.as_deref(), 48).await?;
+        Ok::<(TurnUsage, TurnUsage), EviternError>((r0.usage, r1.usage))
+    };
+
+    let run_ablation_arm = |name: &str,
+                            use_leader_stagger: bool,
+                            use_shared_key: bool,
+                            mutate_worker_header: bool| {
+        let tr = tr.clone();
+        let files = files.to_vec();
+        let provider = provider.clone();
+        let role = role.clone();
+        let api_key = api_key.to_owned();
+        let name = name.to_owned();
+        async move {
+            let salt = format!("c4abl-{name}-{}", unique_id());
+            let base_corpus = build_salted_corpus(&files, 64_000, &salt);
+            let shared_sys = format!(
+                "{SYSTEM_PROMPT}\n\n<shared_wave_context>\n{base_corpus}\n</shared_wave_context>"
+            );
+            let hdr = make_plain_env(&salt, 1, &shared_sys, &[]).epoch_header_sha256();
+            let key = if use_shared_key {
+                Some(
+                    StickyKeyPool::new_shared(1, hdr, 3)?
+                        .prompt_cache_key()
+                        .to_owned(),
+                )
+            } else {
+                None
+            };
+            let sys_for = |wid: usize| {
+                if mutate_worker_header {
+                    format!("[worker_id={wid} ts=100{wid}]\n{shared_sys}")
+                } else {
+                    shared_sys.clone()
+                }
+            };
+            let t0 = Instant::now();
+            let arr = if use_leader_stagger {
+                let w0 = run_w(
+                    tr.clone(),
+                    provider.clone(),
+                    role.clone(),
+                    api_key.clone(),
+                    sys_for(0),
+                    key.clone(),
+                    0,
+                    0,
+                )
+                .await?;
+                let (w1, w2) = tokio::join!(
+                    run_w(
+                        tr.clone(),
+                        provider.clone(),
+                        role.clone(),
+                        api_key.clone(),
+                        sys_for(1),
+                        key.clone(),
+                        1,
+                        stagger
+                    ),
+                    run_w(
+                        tr.clone(),
+                        provider.clone(),
+                        role.clone(),
+                        api_key.clone(),
+                        sys_for(2),
+                        key.clone(),
+                        2,
+                        stagger + 150
+                    ),
+                );
+                [w0, w1?, w2?]
+            } else {
+                let (w0, w1, w2) = tokio::join!(
+                    run_w(
+                        tr.clone(),
+                        provider.clone(),
+                        role.clone(),
+                        api_key.clone(),
+                        sys_for(0),
+                        key.clone(),
+                        0,
+                        0
+                    ),
+                    run_w(
+                        tr.clone(),
+                        provider.clone(),
+                        role.clone(),
+                        api_key.clone(),
+                        sys_for(1),
+                        key.clone(),
+                        1,
+                        0
+                    ),
+                    run_w(
+                        tr.clone(),
+                        provider.clone(),
+                        role.clone(),
+                        api_key.clone(),
+                        sys_for(2),
+                        key.clone(),
+                        2,
+                        0
+                    ),
+                );
+                [w0?, w1?, w2?]
+            };
+            let wall_s = t0.elapsed().as_secs_f64();
+            let (mut tot_p, mut tot_c, mut sib_p, mut sib_c) = (0u64, 0u64, 0u64, 0u64);
+            let mut det = KvSpillDetector::new();
+            let (mut spills, mut seq) = (0u64, 0usize);
+            for (i, (u0, u1)) in arr.iter().enumerate() {
+                tot_p += u0.prompt_tokens + u1.prompt_tokens;
+                tot_c += u0.cached_tokens + u1.cached_tokens;
+                if i > 0 {
+                    sib_p += u0.prompt_tokens;
+                    sib_c += u0.cached_tokens;
+                }
+                for u in [*u0, *u1] {
+                    if matches!(det.observe_turn(seq, u), KvSpillEvent::ReplicaSpill { .. }) {
+                        spills += 1;
+                    }
+                    seq += 1;
+                }
+            }
+            let uncached = tot_p.saturating_sub(tot_c);
+            let hit = (tot_c as f64 / tot_p.max(1) as f64) * 100.0;
+            let sib_hit = (sib_c as f64 / sib_p.max(1) as f64) * 100.0;
+            eprintln!(
+                "[fullproof C4] {name}: overall={hit:.2}% sibT0={sib_hit:.2}% uncached={uncached} spills={spills} wall={wall_s:.2}s"
+            );
+            Ok::<Value, EviternError>(json!({
+                "arm": name,
+                "leader_stagger": use_leader_stagger,
+                "shared_key": use_shared_key,
+                "header_invariant": !mutate_worker_header,
+                "total_prompt_tokens": tot_p,
+                "total_cached_tokens": tot_c,
+                "total_uncached_tokens": uncached,
+                "overall_kv_hit_pct": r2(hit),
+                "sibling_turn0_kv_hit_pct": r2(sib_hit),
+                "kv_spill_detector_spills": spills,
+                "wall_s": r2(wall_s),
+            }))
+        }
+    };
+
+    let arm1 = run_ablation_arm("arm1_full_coordinated", true, true, false).await?;
+    let arm2 = run_ablation_arm("arm2_ablate_stagger_and_leader", false, true, false).await?;
+    let arm3 = run_ablation_arm("arm3_ablate_shared_key", true, false, false).await?;
+    let arm4 = run_ablation_arm("arm4_ablate_header_invariance", true, true, true).await?;
+    Ok(json!({
+        "arm1_full_coordinated": arm1,
+        "arm2_ablate_stagger_and_leader": arm2,
+        "arm3_ablate_shared_key": arm3,
+        "arm4_ablate_header_invariance": arm4,
+    }))
+}
+
+async fn run_c2_subprocess_and_c4_ablation(api_key: String) -> Result<()> {
+    let (binary_sha256, binary_bytes) = current_binary_provenance()?;
+    let workspace = PathBuf::from(r"D:\aevitern");
+    let files = collect_rs_corpus(&workspace);
+    let (provider, role) = subq_provider_and_role();
+    let t0 = Instant::now();
+    let c2 = run_c2_real_subprocess(&files, &provider, &role, &api_key).await?;
+    let c4 = run_c4_single_factor_ablation(&files, &provider, &role, &api_key).await?;
+    let out_path = workspace.join(r"results\v122\live_c2_subprocess_and_c4_ablation.json");
+    if let Some(p) = out_path.parent() {
+        fs::create_dir_all(p)?;
+    }
+    let payload = json!({
+        "benchmark": "live_c2_subprocess_and_c4_ablation",
+        "model": MODEL,
+        "base_url": BASE_URL,
+        "binary_sha256": binary_sha256,
+        "binary_bytes": binary_bytes,
+        "total_wall_s": r2(t0.elapsed().as_secs_f64()),
+        "c2_real_os_subprocess_restart": c2,
+        "c4_single_factor_ablation": c4,
+    });
+    fs::write(&out_path, serde_json::to_string_pretty(&payload)?)?;
+    eprintln!("[fullproof] wrote {}", out_path.display());
+    Ok(())
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let api_key = std::env::var("AEVITERN_LIVE_API_KEY")
         .map_err(|_| EviternError::Runtime("AEVITERN_LIVE_API_KEY env var is required".into()))?;
     let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--mandatory-swarm") {
+    if let Some(pos) = args.iter().position(|a| a == "--c2-child")
+        && args.len() >= pos + 4
+    {
+        run_c2_child(api_key, &args[pos + 1], &args[pos + 2], &args[pos + 3]).await
+    } else if args.iter().any(|a| a == "--mandatory-swarm") {
         run_mandatory_swarm(api_key).await
     } else if args.iter().any(|a| a == "--rust-kv-ladder") {
         run_rust_kv_ladder(api_key).await
     } else if args.iter().any(|a| a == "--scenario-c") {
         run_scenario_c(api_key).await
+    } else if args.iter().any(|a| a == "--c2-subprocess-and-c4-ablation") {
+        run_c2_subprocess_and_c4_ablation(api_key).await
     } else {
-        let _: Value =
-            json!({"usage": "pass --mandatory-swarm, --rust-kv-ladder, or --scenario-c"});
+        let _: Value = json!({"usage": "pass --mandatory-swarm, --rust-kv-ladder, --scenario-c, or --c2-subprocess-and-c4-ablation"});
         Err(EviternError::Runtime(
-            "pass --mandatory-swarm, --rust-kv-ladder, or --scenario-c".into(),
+            "pass --mandatory-swarm, --rust-kv-ladder, --scenario-c, or --c2-subprocess-and-c4-ablation".into(),
         ))
     }
 }

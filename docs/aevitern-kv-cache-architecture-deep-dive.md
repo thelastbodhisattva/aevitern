@@ -2,7 +2,7 @@
 
 **Authors:** aevitern Contributors  
 **Date:** December 30, 2026  
-**Codebase:** `aevitern v1.2.1` (`evitern-core`, `evitern-runtime`, `evitern-cli`)  
+**Codebase:** `aevitern v1.2.3` (`evitern-core`, `evitern-runtime`, `evitern-cli`)  
 **PDF Edition:** [`aevitern-kv-cache-architecture-deep-dive.pdf`](aevitern-kv-cache-architecture-deep-dive.pdf) · **Verified Telemetry:** [`results/v120/`](../results/v120/) · **Reproducible Harness:** [`scripts/bench_subq_v15_4m.py`](../scripts/bench_subq_v15_4m.py)
 
 ---
@@ -51,7 +51,7 @@ Aevitern eliminates all seven cache killers through seven cooperating layers enf
 ![Aevitern Seven-Layer KV-Cache Invariance Stack](../figures/kv_cache_7layer_mechanism.png)
 
 ### Layer 1: Canonical Frozen Envelope & Live Per-Block `PrefixInvarianceGuard` (`kv_cache.rs`, `tui.rs`, `session_engine.rs`)
-Every prompt serializes deterministically as `[tools_json][system_prompt][frozen_memory_view][sealed_optchat_blocks][raw_followup]` inside `PromptEnvelope`. `PrefixInvarianceGuard` verifies every turn against `expected_header_sha256` and per-block hashes computed with **`blake3::Hasher`** (`hash_hdr` and `feed_blk`; legacy `*_sha256` field/method names emit 64-character lowercase hex BLAKE3 digests). Both interactive `tui.rs` (populating `sealed_optchat_blocks` on every committed turn, compaction, and fork via `chat_msg_prefix_block`) and headless `SessionEngine::run_until_done` invoke `verify_detailed` before every `LlmTransport::send` call, aborting with `PrefixDriftBlame` (segment + block index) if any mid-epoch mutation occurs.
+Every prompt serializes deterministically as `[tools_json][system_prompt][frozen_memory_view][sealed_optchat_blocks][raw_followup]` inside `PromptEnvelope`. `PrefixInvarianceGuard` verifies every turn against `expected_header_sha256` and per-block hashes computed with **`blake3::Hasher`** (`hash_hdr` and `feed_blk`; legacy `*_sha256` field/method names emit 64-character lowercase hex BLAKE3 digests). `chat_msg_prefix_block` hashes message `role`, `content`, `tool_call_id`, `tool_calls`, and all 7 wire-relevant `ChatMessage.reasoning` fields (`provider`, `model`, `redacted`, `plaintext`, `opaque_signature`, `encrypted_content`, `thought_signature`), catching reasoning-block mutation or stripping. Both interactive `tui.rs` (populating `sealed_optchat_blocks` on every committed turn, compaction, and fork) and headless `SessionEngine::run_until_done` invoke `verify_detailed` before every `LlmTransport::send` call, aborting with `PrefixDriftBlame` (segment + block index) if any mid-epoch mutation occurs.
 
 ### Layer 2: Epoch-Synchronized State Rollover (`EpochCoordinator`, `mcp.rs`, `ledger.rs`)
 Mid-epoch mutations never touch the live prefix:
@@ -133,10 +133,10 @@ In [`live_subq_v15_stage1_post_resume_fix.json`](../results/v120/live_subq_v15_s
 
 | Tier | Compiled-Rust `LlmTransport` (`live_rust_transport_4m_ladder.json`) | Direct-HTTP Control (`live_subq_v15_4m_regression.json`) |
 | --- | --- | --- |
-| **`250K`** | `278,616` cold; **`99.9687%`** warm (`100.0%` `B=128`); `24.39 s -> 3.11 s` (**`7.83x`**); `0` drifts | `242,404` cold; `99.94%` warm; `6.24 s -> 1.85 s` (`3.37x`) |
-| **`1.0M`** | `964,711` cold; **`99.9891%`** warm (`100.0%` `B=128`); `27.25 s -> 2.88 s` (**`9.47x`**); `0` drifts | `983,040` cold; `99.99%` warm; `22.90 s -> 3.60 s` (`6.36x`) |
-| **`2.0M`** | `1,949,143` cold; **`99.9954%`** warm (`100.0%` `B=128`); `53.39 s -> 6.10 s` (**`8.76x`**); `0` drifts | `1,953,792` cold; `99.99%` warm; `54.02 s -> 6.08 s` (`8.88x`) |
-| **`3.7M`** | `3,599,351` cold (`233.38 s`); T1 provider cold miss (`0` cached, `166.54 s`); T2-T3 warm **`99.999%`** (`100.0%` `B=128`, `11.45 s` / `10.46 s` = **`21.3x`** vs cold); `0` drifts | `3,643,013` cold (`120.45 s`); T1-T3 warm **`99.9965%`** (`100.00%` rounded, `11.02 s` mean = **`10.93x`**) |
+| **`250K`** | `278,616` cold; **`99.9687%`** warm (`100.0%` `B=128`); `24.39 s -> 3.11 s` (**`7.83x`**); `0` drifts | `241,944` cold; `99.94%` warm; `6.34 s -> 2.74 s` (`2.31x`) |
+| **`1.0M`** | `964,711` cold; **`99.9891%`** warm (`100.0%` `B=128`); `27.25 s -> 2.88 s` (**`9.47x`**); `0` drifts | `983,868` cold; `99.99%` warm; `34.04 s -> 3.83 s` (`8.88x`) |
+| **`2.0M`** | `1,949,143` cold; **`99.9954%`** warm (`100.0%` `B=128`); `53.39 s -> 6.10 s` (**`8.76x`**); `0` drifts | `1,967,369` cold; `99.99%` warm; `68.49 s -> 6.86 s` (`9.98x`) |
+| **`3.7M`** | `3,599,351` cold (`233.38 s`); T1 provider cold miss (`0` cached, `166.54 s`, `66.6661%` aggregate `T1..T3` warm hit); T2-T3 warm **`99.999%`** (`100.0%` `B=128`, `11.45 s` / `10.46 s` = **`21.3x`** vs cold); `0` drifts | `3,643,013` cold (`120.45 s`); T1-T3 warm **`99.9965%`** (`100.00%` rounded, `11.02 s` mean = **`10.93x`**) |
 
 ### 4.3 Mandatory 3-Worker Rust Swarm Benchmark (`live_rust_mandatory_swarm.json`)
 
@@ -148,14 +148,14 @@ Executing `execute_subagent_swarm_hermetic` with 3 parallel `SubagentRole::Build
 
 ### 4.4 Scenario C: Controlled Cache Continuity Under Real Agent Stress (`C1-C5`)
 
-To isolate harness contributions from provider-side caching, [`live_scenario_c_stress_suite.json`](../results/v121/live_scenario_c_stress_suite.json) (`live_rust_kv_and_swarm_bench.exe --scenario-c`, `4,250,112 B`, SHA-256 `b18492c4186023d921e3a3e1acad43401dd8e8184ba83903968b07f46fdedb42`, `389.79 s`, `0` `PrefixInvarianceGuard` drifts across all 5 experiments) tests Aevitern's compiled Rust stack under repeated trials, process restarts, `240 s` idle pauses, 3-worker fanout, and live `OptChat v2` shadow compaction:
+To isolate harness contributions from provider-side caching, [`live_scenario_c_stress_suite.json`](../results/v121/live_scenario_c_stress_suite.json) (`b18492c4...`, `389.79 s`, `0` drifts) and [`live_c2_subprocess_and_c4_ablation.json`](../results/v122/live_c2_subprocess_and_c4_ablation.json) (`6361263b...`, `99.20 s`, `0` drifts) test Aevitern's compiled Rust stack across repeated trials, real OS subprocess restarts, `240 s` idle keep-alive wire verification, a 4-arm 3-worker ablation (with Arm 2 as a combined warmup-and-stagger ablation), and live `OptChat v2` shadow compaction:
 
-| Experiment | Aevitern (Compiled Rust) | Unoptimized / Control Arm | Measured Harness Contribution |
+| Experiment | Aevitern (Compiled Rust) | Control Arm | Measured Result |
 | --- | --- | --- | --- |
 | **C1: Repeated Trials (`N=3`, `246K`)** | `99.96% ± 0.00%` warm (`100.00% ± 0.00%` `B=128`), `4.94x ± 0.88x` TTFT, `0` spills | Single-trial baseline | Zero variance in `B=128` retention across repeated runs |
-| **C2: Process Restart (`246K`)** | `99.95%` raw / `100.00%` `B=128`, `2.08 s` TTFT (`0` drifts) | `0.00%` raw / `0.00%` `B=128`, `15.36 s` TTFT | **`+100.00 pp`** `B=128` retention, **`-86.5%`** restart TTFT |
-| **C3: `240 s` Idle Pause (`246K`)** | `99.98%` raw / `100.00%` `B=128` (`1.89 s`), 2x `1`-tok pings | `99.96%` raw / `100.00%` `B=128` (`1.34 s`) | SubQ retains past `240 s`; keep-alive verified at `1` output token/ping (caught & fixed `temperature: 0.0` bug on reasoning models) |
-| **C4: 3-Worker Fanout (`64K`)** | `99.94%` sibling T0, `83.28%` overall, `0` spills (`108.7K` uncached) | `0.00%` sibling T0, `49.97%` overall, `2` spills (`325.3K` uncached) | **`216,528`** uncached tokens saved (**`-66.6%`**), **`0` vs `2`** spills |
+| **C2: Real OS Subprocess Restart (`250K`, PID `5392 -> 21904`)** | `99.94%` raw / `100.0%` `B=128`, `4,134.11 ms` TTFT, key reconstructed from SQLite (`0` drifts) | PID `5392 -> 36068` lossy restart: `0.0%` raw / `0.0%` `B=128`, `10,957.38 ms` TTFT | **`+100.0 pp`** `B=128` retention, **`-62.3%`** first post-restart request TTFT across a true OS process boundary |
+| **C3: `240 s` Idle Wire Check (`246K`)** | `99.98%` raw / `100.0%` `B=128` (`1.89 s`), 2x `1`-tok pings | `99.96%` raw / `100.0%` `B=128` (`1.34 s`) | Verifies `send_kv_keepalive_with_tools` wire compatibility (`1` output token/ping) on reasoning models; SubQ TTL exceeds `240 s`, so no retention gain vs. control is claimed within `240 s` |
+| **C4: 4-Arm Fanout Ablation (`64K`, 3 workers)** | Full coordinated: **`99.89%`** sibling T0, `83.24%` overall, `113,309` uncached, `0` spills | Combined warmup-and-stagger ablation (`-Leader/Stagger`): `10.85%` sib T0 (`313,717` unc); `-SharedKey`: `0.00%` (`338,089` unc, `2` spills); `-HeaderInv`: `0.00%` (`338,149` unc, `2` spills) | Removing combined warmup+stagger, `StickyKeyPool::new_shared`, or header invariance collapses sibling T0 from `99.89%` to `0.00%-10.85%` |
 | **C5: `OptChat v2` Epoch Swap (`122K`)** | `100.00%` `B=128` while `Compacting`, `1,060 µs` swap, `99.71%` shrink (`122K -> 351`), `100.00%` E2 warm | Synchronous compaction mutates live prefix | **`0%`** mid-epoch KV penalty during background distillation; `7` lossless SQLite archive entries |
 
 ![Scenario C: Controlled Cache Continuity Under Real Agent Harness Stress](../figures/v121_scenario_c_stress_matrix.png)

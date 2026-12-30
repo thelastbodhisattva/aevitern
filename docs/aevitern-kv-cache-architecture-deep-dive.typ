@@ -11,7 +11,7 @@
       #set text(size: 8pt, fill: rgb("#64748b"))
       #grid(
         columns: (1fr, auto),
-        [Inside Aevitern's KV-Cache Architecture (v1.2.0)],
+        [Inside Aevitern's KV-Cache Architecture (v1.2.3)],
         [Technical Architecture Deep Dive],
       )
       #v(-4pt)
@@ -24,7 +24,7 @@
     v(-3pt)
     grid(
       columns: (1fr, auto),
-      [Verified Artifacts: `crates/evitern-core/src/kv_cache.rs` · `results/v120/` · `specs/tla/tlc-results.json`],
+      [Verified Artifacts: `crates/evitern-core/src/kv_cache.rs` · `results/v120/` · `results/v121/` · `results/v122/` · `specs/tla/tlc-results.json`],
       [Page #counter(page).display("1 of 1", both: true)],
     )
   },
@@ -94,7 +94,7 @@
   ]
   #v(2pt)
   #text(size: 8.4pt, fill: rgb("#64748b"))[
-    `aevitern v1.2.1` · December 30, 2026 · Rust 1.89+ · `scripts/bench_subq_v15_4m.py` · `results/v120/`
+    `aevitern v1.2.3` · December 30, 2026 · Rust 1.89+ · `scripts/bench_subq_v15_4m.py` · `results/v120/` · `results/v121/` · `results/v122/`
   ]
 ]
 
@@ -127,7 +127,7 @@ Unoptimized coding-agent harnesses lose KV cache reuse through seven failure mod
   caption: [Wire-level `B=128` prefix alignment versus the one-byte cliff (Panel A) and Aevitern's seven-layer KV-cache invariance stack (Panel B).],
 )
 
-- *L1 Frozen Envelope & Live Per-Block Guard (`kv_cache.rs`, `tui.rs`, `session_engine.rs`):* `PromptEnvelope` serializes `[tools_json][system_prompt][frozen_memory_view][sealed_optchat_blocks][raw_followup]` deterministically. `PrefixInvarianceGuard` verifies every turn via `blake3::Hasher` (`hash_hdr` / `feed_blk`; legacy `*_sha256` field names emit 64-hex BLAKE3 digests) in both interactive `tui.rs` (populating `sealed_optchat_blocks` on every committed turn, compaction, and fork) and headless `SessionEngine::run_until_done`, emitting `PrefixDriftBlame` on any mid-epoch drift.
+- *L1 Frozen Envelope & Live Per-Block Guard (`kv_cache.rs`, `tui.rs`, `session_engine.rs`):* `PromptEnvelope` serializes `[tools_json][system_prompt][frozen_memory_view][sealed_optchat_blocks][raw_followup]` deterministically. `PrefixInvarianceGuard` verifies every turn via `blake3::Hasher` (`hash_hdr` / `feed_blk`; legacy `*_sha256` field names emit 64-hex BLAKE3 digests) in both interactive `tui.rs` (populating `sealed_optchat_blocks` on every committed turn, compaction, and fork) and headless `SessionEngine::run_until_done`. `chat_msg_prefix_block` hashes message `role`, `content`, `tool_call_id`, `tool_calls`, and all 7 `ChatMessage.reasoning` fields (`provider`, `model`, `redacted`, `plaintext`, `opaque_signature`, `encrypted_content`, `thought_signature`), emitting `PrefixDriftBlame` on any mid-epoch drift.
 - *L2 Epoch-Synchronized Rollover (`EpochCoordinator`, `mcp.rs`, `ledger.rs`):* `McpRegistry::seal_initial_catalog()` locks Epoch-1 schemas before Turn 0; `/dream`, `/mcp reload`, `/pin`, and `/ste` stage `SwapReady` and commit only at an epoch boundary (`0%` mid-epoch drift).
 - *L3 Tri-Provider Wire Parity (`transport.rs`, `thinking.rs`):* Preserves intact Anthropic `thinking`/`redacted_thinking` blocks + signatures across all prior turns (`1..N`) with 4-slot `cache_control` and opt-in `cache_ttl_1h`; round-trips OpenAI `/v1/responses` `prompt_cache_key` and `reasoning.encrypted_content`; round-trips Native Gemini `cachedContent` and `thoughtSignature`.
 - *L4 Transport Affinity & Spill Control (`kv_cache.rs`, `transport.rs`):* Pins sessions to HTTP/1.1 keep-alive sockets (`MAX_AFFINITY_CLIENTS = 32`) and sends immutable `StickyKeyPool` `prompt_cache_key` routing hints (providers do not guarantee hard replica pinning, so `KvSpillDetector` + `AdaptiveSwarmThrottle` handle spills reactively). Serializes Turn-0 warmup (`DEFAULT_TURN0_COMMIT_DELAY_MS = 1_500`), staggers swarm fanout (`1000 + 150 * worker_idx` ms), and sends break-even-gated `send_kv_keepalive` heartbeats.
@@ -155,7 +155,7 @@ Eight of Aevitern's 19 TLA+ specifications model-check abstract KV-cache state m
 
 = Empirical Verification Across Releases & Workloads
 
-*Binary Provenance (`results/v120/` and `results/v121/`):* Stage 1 (`live_subq_v15_stage1_post_resume_fix.json`) and 3-wave sequential `--resume` coding (`live_subq_v15_swarm_bench.json`, `95.42%` overall / `95.55%` warm, `swarm_calls = 0`) ran on `5,251,584 B` (SHA-256 `6bd617e1...`). The direct-HTTP Python control (`live_subq_v15_4m_regression.json`, `scripts/bench_subq_v15_4m.py`, `< 95%` script spill threshold) measures SubQ's provider-side cache directly. The compiled-Rust `LlmTransport` 4M ladder (`live_rust_transport_4m_ladder.json`: `99.97%-99.995%` warm at `250K-2.0M`, `0` guard drifts, `99.999%` warm hits at `3.60M` after `1` provider T1 cold miss) and mandatory 3-worker Rust swarm (`live_rust_mandatory_swarm.json`: `3/3` workers `ok`, `3/3` merged with CAS commit, `3/3` `SwarmBoard` notes, `3/3` oracle PASS, `0` spills, `2,048` Turn-0 cross-worker cached tokens, `89.21%` / `90.40%`) ran on `live_rust_kv_and_swarm_bench.exe` (`4,174,848 B`, SHA-256 `738eacde...`). In Stage 1 (`94.16%` overall / `94.33%` warm, `10/10` hidden oracle, `25` turns, `126.89 s`), every restart retained *100% of prior SubQ 128-token blocks*:
+*Binary Provenance (`results/v120/` and `results/v121/`):* Stage 1 (`live_subq_v15_stage1_post_resume_fix.json`) and 3-wave sequential `--resume` coding (`live_subq_v15_swarm_bench.json`, `95.42%` overall / `95.55%` warm, `swarm_calls = 0`) ran on `5,251,584 B` (SHA-256 `6bd617e1...`). The direct-HTTP Python control (`live_subq_v15_4m_regression.json`, `scripts/bench_subq_v15_4m.py`, `< 95%` script spill threshold) measures SubQ's provider-side cache directly. The compiled-Rust `LlmTransport` 4M ladder (`live_rust_transport_4m_ladder.json`: `99.97%-99.995%` warm at `250K-2.0M`, `0` guard drifts, `66.6661%` aggregate `T1..T3` warm hit at `3.60M` due to `1` provider T1 cold miss and `99.999%` on `T2..T3`) and mandatory 3-worker Rust swarm (`live_rust_mandatory_swarm.json`: `3/3` workers `ok`, `3/3` merged with CAS commit, `3/3` `SwarmBoard` notes, `3/3` oracle PASS, `0` spills, `2,048` Turn-0 cross-worker cached tokens, `89.21%` / `90.40%`) ran on `live_rust_kv_and_swarm_bench.exe` (`4,174,848 B`, SHA-256 `738eacde...`). In Stage 1 (`94.16%` overall / `94.33%` warm, `10/10` hidden oracle, `25` turns, `126.89 s`), every restart retained *100% of prior SubQ 128-token blocks*:
 
 #table(
   columns: (1.5fr, 1.0fr, 1.1fr, 1.1fr, 0.9fr),
@@ -180,7 +180,7 @@ Eight of Aevitern's 19 TLA+ specifications model-check abstract KV-cache state m
 
 #figure(
   image("../figures/v121_scenario_c_stress_matrix.png", width: 100%),
-  caption: [Scenario C controlled stress suite (`live_scenario_c_stress_suite.json`, SHA-256 `b18492c4...`, `0` guard drifts): C1 `N=3` `100.00% ± 0.00%` `B=128`, C2 restart `100.00%` (`2.08 s`) vs `0.00%` (`15.36 s`), C3 `240 s` idle keep-alive (`99.98%`, `1`-tok pings), C4 3-worker fanout `99.94%` vs `0.00%` sibling T0 (`216,528` uncached tokens saved, `0` vs `2` spills), C5 `OptChat v2` `100.00%` `B=128` during compaction and `1,060 µs` atomic swap (`99.71%` shrink).],
+  caption: [Scenario C stress matrix & 4-arm C4 ablation (`live_scenario_c_stress_suite.json`, `live_c2_subprocess_and_c4_ablation.json`, `0` guard drifts): C1 `N=3` `100.00% ± 0.00%` `B=128`; C2 real OS subprocess restart (PID `5392 -> 21904`) `100.0%` (`4,134.11 ms` TTFT) vs lossy `0.0%` (`10,957.38 ms`, `-62.3%` first post-restart request TTFT); C3 `240 s` idle keep-alive wire check (`99.98%`, SubQ TTL > `240 s`); C4 ablation Full `99.89%` sib T0 (`113.3K` unc, `0` spills) vs combined warmup-and-stagger ablation (`-Leader/Stagger`) `10.85%` (`313.7K` unc) vs `-SharedKey` `0.00%` (`338.1K` unc, `2` spills) vs `-HeaderInv` `0.00%` (`338.1K` unc, `2` spills); C5 `OptChat v2` `100.00%` `B=128` during compaction and `1,060 µs` swap.],
 )
 
 = External Model-Side Direction (Separate from Implemented Work)
