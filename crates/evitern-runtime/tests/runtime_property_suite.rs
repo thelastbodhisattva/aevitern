@@ -2578,3 +2578,76 @@ fn v120_security_hardening_regression_suite() -> evitern_core::Result<()> {
     assert!(rep_b.safe_to_rewind);
     Ok(())
 }
+
+#[test]
+fn optchat_prefix_remains_frozen_during_shadow_compaction() -> evitern_core::Result<()> {
+    use evitern_core::{EviternError, PrefixBlock, PrefixInvarianceGuard, PromptEnvelope};
+    use evitern_runtime::{ChatMessage, apply_ready_shadow_swap, chat_msg_prefix_block};
+
+    let mut fsm = evitern_core::ShadowCompactionFsm::new();
+    let make_env = |epoch_id: u64, sys: &str, blocks: Vec<String>| PromptEnvelope {
+        session_id: "s0".into(),
+        epoch_id,
+        tools_json: "[]".into(),
+        system_prompt: sys.into(),
+        frozen_memory_view: "mem_v0".into(),
+        sealed_optchat_blocks: blocks
+            .into_iter()
+            .map(|content| PrefixBlock {
+                label: "msg".into(),
+                content,
+            })
+            .collect(),
+        raw_followup: vec![PrefixBlock {
+            label: "live".into(),
+            content: "live".into(),
+        }],
+    };
+    let frozen_sys = "frozen_system_prompt_epoch_0";
+    let env0 = make_env(0, frozen_sys, vec!["u1".into(), "a1".into()]);
+    let mut guard = PrefixInvarianceGuard::new(0, env0.epoch_header_sha256());
+    let h0 = guard
+        .verify_detailed(&env0)
+        .map_err(|b| EviternError::Runtime(format!("{b:?}")))?;
+    fsm.begin_shadow(1, 2, 42)?;
+    let env_during = make_env(0, frozen_sys, vec!["u1".into(), "a1".into(), "u2".into()]);
+    guard
+        .verify_detailed(&env_during)
+        .map_err(|b| EviternError::Runtime(format!("{b:?}")))?;
+    assert_eq!(env_during.epoch_header_sha256(), env0.epoch_header_sha256());
+    assert!(!h0.is_empty());
+    fsm.finish_shadow(1, "summary".into())?;
+    let swap = fsm
+        .take_ready_swap(0)
+        .ok_or_else(|| EviternError::Runtime("expected ready swap".into()))?;
+    let mut msgs = vec![
+        ChatMessage::new("system", frozen_sys),
+        ChatMessage::new("user", "old_turn"),
+        ChatMessage::new("user", "live_tail"),
+    ];
+    let archived = apply_ready_shadow_swap(&mut msgs, &swap, "refreshed_epoch_1".into());
+    assert_eq!(archived, 1);
+    assert_eq!(msgs[2].content, "live_tail");
+    let env1 = make_env(1, &msgs[0].content, vec![msgs[1].content.clone()]);
+    let mut guard1 = PrefixInvarianceGuard::new(1, env1.epoch_header_sha256());
+    guard1
+        .verify_detailed(&env1)
+        .map_err(|b| EviternError::Runtime(format!("{b:?}")))?;
+    let b0 = chat_msg_prefix_block(&ChatMessage::new("user", "turn 0"));
+    let b1 = chat_msg_prefix_block(&ChatMessage::new("assistant", "reply 0"));
+    let mut e = PromptEnvelope {
+        session_id: "s".into(),
+        epoch_id: 1,
+        tools_json: "[]".into(),
+        system_prompt: "sys".into(),
+        frozen_memory_view: String::new(),
+        sealed_optchat_blocks: vec![b0, b1],
+        raw_followup: Vec::new(),
+    };
+    let mut g = PrefixInvarianceGuard::new(1, e.epoch_header_sha256());
+    assert!(g.verify_detailed(&e).is_ok());
+    e.sealed_optchat_blocks[0] = chat_msg_prefix_block(&ChatMessage::new("user", "mutated"));
+    let blame = g.verify_detailed(&e).err();
+    assert!(blame.is_some_and(|b| b.block_index == Some(0)));
+    Ok(())
+}

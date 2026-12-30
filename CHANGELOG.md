@@ -5,6 +5,24 @@ All notable changes to `aevitern` (`evitern`) are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.2] - 2026-12-30
+
+### Fixed
+- **Live Per-Block `PrefixInvarianceGuard` Coverage (`crates/evitern-cli/src/tui.rs`, `crates/evitern-runtime/src/session_engine.rs`):**
+  - Populated `PromptEnvelope.sealed_optchat_blocks` via `chat_msg_prefix_block` across committed turns, compaction, and fork in `tui.rs`, and wired live pre-send `PrefixInvarianceGuard::verify_detailed` inside `SessionEngine::run_until_done`.
+- **Reasoning-Model Keep-Alive Compatibility (`crates/evitern-runtime/src/transport.rs`):**
+  - Removed hardcoded `temperature: Some(0.0)` in `LlmTransport::send_kv_keepalive_with_tools`, fixing `HTTP 400` rejections on reasoning models (`subq-savant-1.5`, OpenAI o-series) that require default temperature.
+- **Per-Turn Swarm Usage Telemetry (`crates/evitern-runtime/src/swarm_exec.rs`):**
+  - Collected per-turn `SessionEvent::TurnCompleted` usages inside `run_worker` (`SwarmExecutionOutcome.worker_turn_usages`) so `KvSpillDetector` evaluates every individual worker turn rather than one summed aggregate.
+
+### Added
+- **Compiled-Rust Scenario C, 4M Transport Ladder & Mandatory 3-Worker Swarm Suite:**
+  - Added `crates/evitern-cli/examples/live_rust_kv_and_swarm_bench.rs` (`--mandatory-swarm`, `--rust-kv-ladder`, `--scenario-c`), `scripts/plot_scenario_c.py`, `figures/v121_scenario_c_stress_matrix.png`, and archived live telemetry in `results/v121/` (`live_rust_mandatory_swarm.json`, `live_rust_transport_4m_ladder.json`, `live_scenario_c_stress_suite.json`).
+  - Synchronized `README.md`, `docs/aevitern-kv-cache-architecture-deep-dive.{md,typ,pdf}`, and `docs/aevitern-v120-research-paper.{md,typ,pdf}` (separating direct-HTTP provider control from compiled-Rust `LlmTransport` runs and 3-wave sequential `--resume` coding from mandatory 3-worker swarm execution).
+
+### Verified
+- `cargo fmt --all -- --check`, `scripts/static_judge.py` (`26,985 / 27,000` prod LoC, `0` double locks, `0` benchmax hits), `cargo clippy --locked --offline` (default & `--no-default-features`, `0` warnings), and `cargo test --locked --offline --workspace` (`100%` PASS).
+
 ## [1.2.1] - 2026-12-30
 
 ### Added

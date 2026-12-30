@@ -129,6 +129,8 @@ pub struct SwarmExecutionOutcome {
     pub merged_files: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub board_notes: Vec<SwarmBoardNote>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worker_turn_usages: Vec<Vec<TurnUsage>>,
 }
 
 struct TmpDir(PathBuf);
@@ -317,7 +319,15 @@ async fn run_worker(
     for m in msgs {
         engine.push_message(m);
     }
-    let (ok, text, usages) = match engine.run_until_done(dl.as_ref(), |_| {}).await {
+    let mut turn_usages = Vec::new();
+    let (ok, text, usages) = match engine
+        .run_until_done(dl.as_ref(), |ev| {
+            if let SessionEvent::TurnCompleted { usage, .. } = ev {
+                turn_usages.push(usage);
+            }
+        })
+        .await
+    {
         Ok(o) => {
             let ok = o.reason == SessionStopReason::Completed;
             let txt = if ok {
@@ -325,9 +335,14 @@ async fn run_worker(
             } else {
                 format!("{:?}", o.reason)
             };
-            (ok, txt, vec![o.total_usage])
+            let u = if turn_usages.is_empty() {
+                vec![o.total_usage]
+            } else {
+                turn_usages
+            };
+            (ok, txt, u)
         }
-        Err(e) => (false, e.to_string(), vec![]),
+        Err(e) => (false, e.to_string(), turn_usages),
     };
 
     let mut writes = FileMap::new();
@@ -462,7 +477,8 @@ pub async fn execute_subagent_swarm_hermetic(
         path,
         detail: d.into(),
     };
-    let (mut reports, mut merged, mut merged_deletes) = (
+    let (mut reports, mut worker_turn_usages, mut merged, mut merged_deletes) = (
+        Vec::with_capacity(requests.len()),
         Vec::with_capacity(requests.len()),
         FileMap::new(),
         BTreeSet::new(),
@@ -475,10 +491,12 @@ pub async fn execute_subagent_swarm_hermetic(
         Ok(norm)
     };
     for (i, req) in requests.iter().enumerate() {
-        let Some((_, rep, _, writes, dels)) = results.remove(&i) else {
+        let Some((_, rep, w_usages, writes, dels)) = results.remove(&i) else {
             reports.push(fail_run(i, req, "worker missing").1);
+            worker_turn_usages.push(Vec::new());
             continue;
         };
+        worker_turn_usages.push(w_usages);
         for (rel, bytes) in writes {
             let norm = check_wr(req, &rel)?;
             if merged.insert(norm.clone(), bytes).is_some() {
@@ -564,6 +582,7 @@ pub async fn execute_subagent_swarm_hermetic(
         spills,
         merged_files,
         board_notes: board.snapshot(),
+        worker_turn_usages,
     })
 }
 

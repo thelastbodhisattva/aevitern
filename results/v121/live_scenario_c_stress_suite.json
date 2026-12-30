@@ -1,0 +1,154 @@
+{
+  "base_url": "https://api.subq.ai/v1",
+  "benchmark": "live_scenario_c_stress_suite",
+  "binary_bytes": 4250112,
+  "binary_sha256": "b18492c4186023d921e3a3e1acad43401dd8e8184ba83903968b07f46fdedb42",
+  "c1_repeated_trials": {
+    "cold_ttft_ms_mean": 10986.12,
+    "cold_ttft_ms_std": 3655.51,
+    "mean_warm_ttft_ms_mean": 2170.49,
+    "mean_warm_ttft_ms_std": 380.9,
+    "n_trials": 3,
+    "subq_b128_retention_pct_mean": 100.0,
+    "subq_b128_retention_pct_std": 0.0,
+    "total_guard_drifts": 0,
+    "total_spills": 0,
+    "trials": [
+      {
+        "cold_prompt_tokens": 246114,
+        "cold_ttft_ms": 15838.33,
+        "guard_drifts": 0,
+        "mean_warm_ttft_ms": 2558.35,
+        "rust_kv_efficiency_pct": 99.96,
+        "spills": 0,
+        "subq_b128_retention_pct": 100.0,
+        "trial": 1,
+        "ttft_speedup": 6.19,
+        "warm_kv_hit_pct": 99.96
+      },
+      {
+        "cold_prompt_tokens": 246072,
+        "cold_ttft_ms": 10104.77,
+        "guard_drifts": 0,
+        "mean_warm_ttft_ms": 2300.29,
+        "rust_kv_efficiency_pct": 99.96,
+        "spills": 0,
+        "subq_b128_retention_pct": 100.0,
+        "trial": 2,
+        "ttft_speedup": 4.39,
+        "warm_kv_hit_pct": 99.96
+      },
+      {
+        "cold_prompt_tokens": 246093,
+        "cold_ttft_ms": 7015.28,
+        "guard_drifts": 0,
+        "mean_warm_ttft_ms": 1652.84,
+        "rust_kv_efficiency_pct": 99.95,
+        "spills": 0,
+        "subq_b128_retention_pct": 100.0,
+        "trial": 3,
+        "ttft_speedup": 4.24,
+        "warm_kv_hit_pct": 99.95
+      }
+    ],
+    "ttft_speedup_mean": 4.94,
+    "ttft_speedup_std": 0.88,
+    "warm_kv_hit_pct_mean": 99.96,
+    "warm_kv_hit_pct_std": 0.0
+  },
+  "c2_process_restart": {
+    "aevitern_lossless_resume": {
+      "guard_drifts": 0,
+      "post_restart_b128_retention_pct": 100.0,
+      "post_restart_cached_tokens": 246016,
+      "post_restart_prompt_tokens": 246139,
+      "post_restart_raw_hit_pct": 99.95,
+      "post_restart_ttft_ms": 2078.56,
+      "t0_prompt_tokens": 246116,
+      "t0_ttft_ms": 6334.81
+    },
+    "naive_lossy_resume_control": {
+      "post_restart_b128_retention_pct": 0.0,
+      "post_restart_cached_tokens": 0,
+      "post_restart_prompt_tokens": 246128,
+      "post_restart_raw_hit_pct": 0.0,
+      "post_restart_ttft_ms": 15364.99,
+      "t0_prompt_tokens": 246095,
+      "t0_ttft_ms": 6551.33
+    }
+  },
+  "c3_idle_keepalive": {
+    "aevitern_keepalive": {
+      "keepalive_pings": [
+        {
+          "cached_tokens": 246144,
+          "output_tokens": 1,
+          "prompt_tokens": 246185
+        },
+        {
+          "cached_tokens": 246144,
+          "output_tokens": 1,
+          "prompt_tokens": 246185
+        }
+      ],
+      "post_idle_b128_retention_pct": 100.0,
+      "post_idle_cached_tokens": 246144,
+      "post_idle_prompt_tokens": 246201,
+      "post_idle_raw_hit_pct": 99.98,
+      "post_idle_ttft_ms": 1885.39,
+      "pre_idle_b128_retention_pct": 100.0,
+      "pre_idle_cached_tokens": 246144,
+      "pre_idle_prompt_tokens": 246177,
+      "pre_idle_ttft_ms": 2670.47
+    },
+    "idle_seconds": 240,
+    "no_keepalive_control": {
+      "keepalive_pings": [],
+      "post_idle_b128_retention_pct": 100.0,
+      "post_idle_cached_tokens": 246016,
+      "post_idle_prompt_tokens": 246113,
+      "post_idle_raw_hit_pct": 99.96,
+      "post_idle_ttft_ms": 1342.79,
+      "pre_idle_b128_retention_pct": 100.0,
+      "pre_idle_cached_tokens": 246016,
+      "pre_idle_prompt_tokens": 246089,
+      "pre_idle_ttft_ms": 2660.91
+    }
+  },
+  "c4_concurrent_fanout": {
+    "aevitern_coordinated_wave": {
+      "kv_spill_detector_spills": 0,
+      "overall_kv_hit_pct": 83.28,
+      "sibling_turn0_kv_hit_pct": 99.94,
+      "total_cached_tokens": 541440,
+      "total_prompt_tokens": 650180,
+      "total_uncached_tokens": 108740,
+      "wall_s": 14.15
+    },
+    "naive_simultaneous_burst": {
+      "kv_spill_detector_spills": 2,
+      "overall_kv_hit_pct": 49.97,
+      "sibling_turn0_kv_hit_pct": 0.0,
+      "total_cached_tokens": 324864,
+      "total_prompt_tokens": 650132,
+      "total_uncached_tokens": 325268,
+      "wall_s": 12.73
+    },
+    "uncached_tokens_saved": 216528
+  },
+  "c5_optchat_epoch_transition": {
+    "archived_messages_swapped": 4,
+    "atomic_swap_us": 1060,
+    "concurrent_tail_preserved": true,
+    "context_reduction_pct": 99.71,
+    "during_compaction_b128_retention_pct": 100.0,
+    "epoch1_peak_prompt_tokens": 122332,
+    "epoch2_compact_prompt_tokens": 351,
+    "epoch2_warm_b128_retention_pct": 100.0,
+    "epoch2_warm_cached_tokens": 256,
+    "guard_drifts": 0,
+    "sqlite_archive_entries_retained": 7
+  },
+  "model": "subq-savant-1.5",
+  "total_wall_s": 389.79
+}

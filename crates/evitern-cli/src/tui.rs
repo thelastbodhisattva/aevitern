@@ -2200,7 +2200,7 @@ impl LiveSession {
         }
         mcp.seal_initial_catalog()?;
         let sys = build_system_prompt(cfg.output_style);
-        let env = PromptEnvelope {
+        let mut env = PromptEnvelope {
             session_id: sid.clone(),
             epoch_id,
             tools_json: mcp.frozen_tools_json().to_owned(),
@@ -2210,7 +2210,7 @@ impl LiveSession {
             raw_followup: Vec::new(),
         };
         let hdr = env.epoch_header_sha256();
-        let guard = PrefixInvarianceGuard::new(epoch_id, hdr.clone());
+        let mut guard = PrefixInvarianceGuard::new(epoch_id, hdr.clone());
         let pool = StickyKeyPool::new(
             sid.clone(),
             epoch_id,
@@ -2261,6 +2261,8 @@ impl LiveSession {
             let _ =
                 ledger.admit_session(&sid, &format!("req-{}", unique_id()), &env.prefix_sha256());
         }
+        env.sealed_optchat_blocks = messages.iter().skip(1).map(chat_msg_prefix_block).collect();
+        let _ = guard.verify_detailed(&env);
         let transport = LlmTransport::new()?;
         transport.seed_tool_call_seq_from_messages(epoch_id, &messages);
         let last_reasoning: Vec<ReasoningBlock> = messages
@@ -2332,6 +2334,11 @@ impl LiveSession {
     }
     pub(crate) fn push_message(&mut self, mut m: ChatMessage) {
         m.scrub_in_place(&self.scrubber);
+        if !self.messages.is_empty() {
+            self.env
+                .sealed_optchat_blocks
+                .push(chat_msg_prefix_block(&m));
+        }
         self.messages.push(m);
     }
     pub(crate) fn drain_notices(
@@ -2425,6 +2432,13 @@ impl LiveSession {
                 }
             }
         }
+        self.env.sealed_optchat_blocks = self
+            .messages
+            .iter()
+            .skip(1)
+            .map(chat_msg_prefix_block)
+            .collect();
+        let _ = self.guard.verify_detailed(&self.env);
         if let Some(l) = ledger {
             let _ = (
                 l.update_session_epoch(&self.sid, epoch_id, &self.env.prefix_sha256()),
@@ -3171,6 +3185,8 @@ pub(crate) fn perform_tui_session_fork(
         cfg.orchestration.max_concurrent_workers.clamp(1, 16),
     )?;
     live.messages.truncate(1);
+    live.env.sealed_optchat_blocks.clear();
+    live.guard = PrefixInvarianceGuard::new(live.env.epoch_id, live.env.epoch_header_sha256());
     if let Ok(entries) = l.load_session_transcript(&new_sid) {
         let mut msgs = Vec::new();
         restore_transcript_messages(entries, &live.scrubber, &mut msgs, None);

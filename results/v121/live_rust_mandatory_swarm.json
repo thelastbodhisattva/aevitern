@@ -1,0 +1,270 @@
+{
+  "base_url": "https://api.subq.ai/v1",
+  "benchmark": "live_rust_mandatory_swarm",
+  "binary_bytes": 4174848,
+  "binary_sha256": "738eacde4c5b9ba2c30f4f84c9902075227056e94a995053b677f910f7fd23e3",
+  "board_notes": [
+    {
+      "author": "worker-cache",
+      "body": "src/cache.rs: `pub fn align_block_down(tokens: u64, block: u64) -> u64` now floors `tokens` to a multiple of `block` via `tokens - (tokens % block)` and returns 0 when `block == 0`. Verified with `cargo test --offline --test oracle test_cac",
+      "kind": "contract",
+      "seq": 1
+    },
+    {
+      "author": "worker-planner",
+      "body": "src/planner.rs: `pub fn next_wave_size(remaining: usize, cap: usize) -> usize` returns 0 when remaining == 0, else remaining.min(cap.max(1)). Verified with cargo test --offline --test oracle test_planner_wave.",
+      "kind": "contract",
+      "seq": 2
+    },
+    {
+      "author": "worker-ledger",
+      "body": "src/ledger.rs: `pub fn next_epoch(current: u64) -> u64` now returns `current.saturating_add(1)` (u64::MAX stays u64::MAX), and `pub fn is_valid_advance(current: u64, candidate: u64) -> bool` now returns `candidate > current` (rejects equal ",
+      "kind": "contract",
+      "seq": 3
+    }
+  ],
+  "board_notes_count": 3,
+  "cas_commit_id": "18f60587b8105014-0000687c-000009",
+  "kv_spill_detector_spills": 0,
+  "merged_files": [
+    "src/cache.rs",
+    "src/ledger.rs",
+    "src/planner.rs"
+  ],
+  "model": "subq-savant-1.5",
+  "oracle_passed": true,
+  "oracle_summary": [
+    "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+  ],
+  "overall_kv_hit_pct": 89.21,
+  "total_cached_tokens": 163072,
+  "total_output_tokens": 7674,
+  "total_prompt_tokens": 182802,
+  "wall_s": 85.02,
+  "warm_kv_hit_pct": 90.4,
+  "workers": [
+    {
+      "cached_tokens": 19840,
+      "id": "worker-cache",
+      "ok": true,
+      "prompt_tokens": 25187,
+      "report_body": "DONE",
+      "touched_files": [
+        "src/cache.rs"
+      ],
+      "turn_usages": [
+        {
+          "cached_tokens": 0,
+          "output_tokens": 58,
+          "prompt_tokens": 2316
+        },
+        {
+          "cached_tokens": 2304,
+          "output_tokens": 214,
+          "prompt_tokens": 2692
+        },
+        {
+          "cached_tokens": 2688,
+          "output_tokens": 234,
+          "prompt_tokens": 3062
+        },
+        {
+          "cached_tokens": 2944,
+          "output_tokens": 114,
+          "prompt_tokens": 3511
+        },
+        {
+          "cached_tokens": 3456,
+          "output_tokens": 346,
+          "prompt_tokens": 3925
+        },
+        {
+          "cached_tokens": 3840,
+          "output_tokens": 200,
+          "prompt_tokens": 4694
+        },
+        {
+          "cached_tokens": 4608,
+          "output_tokens": 4,
+          "prompt_tokens": 4987
+        }
+      ],
+      "turns": 7
+    },
+    {
+      "cached_tokens": 94208,
+      "id": "worker-planner",
+      "ok": true,
+      "prompt_tokens": 102693,
+      "report_body": "DONE",
+      "touched_files": [
+        "src/planner.rs"
+      ],
+      "turn_usages": [
+        {
+          "cached_tokens": 2048,
+          "output_tokens": 61,
+          "prompt_tokens": 2317
+        },
+        {
+          "cached_tokens": 2304,
+          "output_tokens": 292,
+          "prompt_tokens": 2688
+        },
+        {
+          "cached_tokens": 2560,
+          "output_tokens": 234,
+          "prompt_tokens": 3146
+        },
+        {
+          "cached_tokens": 3072,
+          "output_tokens": 163,
+          "prompt_tokens": 3338
+        },
+        {
+          "cached_tokens": 3328,
+          "output_tokens": 128,
+          "prompt_tokens": 3670
+        },
+        {
+          "cached_tokens": 3584,
+          "output_tokens": 222,
+          "prompt_tokens": 4285
+        },
+        {
+          "cached_tokens": 4224,
+          "output_tokens": 196,
+          "prompt_tokens": 4361
+        },
+        {
+          "cached_tokens": 4352,
+          "output_tokens": 235,
+          "prompt_tokens": 5153
+        },
+        {
+          "cached_tokens": 5120,
+          "output_tokens": 116,
+          "prompt_tokens": 5517
+        },
+        {
+          "cached_tokens": 5504,
+          "output_tokens": 181,
+          "prompt_tokens": 5750
+        },
+        {
+          "cached_tokens": 5632,
+          "output_tokens": 106,
+          "prompt_tokens": 6456
+        },
+        {
+          "cached_tokens": 6400,
+          "output_tokens": 507,
+          "prompt_tokens": 6746
+        },
+        {
+          "cached_tokens": 6656,
+          "output_tokens": 187,
+          "prompt_tokens": 6982
+        },
+        {
+          "cached_tokens": 6912,
+          "output_tokens": 422,
+          "prompt_tokens": 7593
+        },
+        {
+          "cached_tokens": 7552,
+          "output_tokens": 110,
+          "prompt_tokens": 7858
+        },
+        {
+          "cached_tokens": 7808,
+          "output_tokens": 378,
+          "prompt_tokens": 8214
+        },
+        {
+          "cached_tokens": 8192,
+          "output_tokens": 798,
+          "prompt_tokens": 9084
+        },
+        {
+          "cached_tokens": 8960,
+          "output_tokens": 245,
+          "prompt_tokens": 9535
+        }
+      ],
+      "turns": 18
+    },
+    {
+      "cached_tokens": 49024,
+      "id": "worker-ledger",
+      "ok": true,
+      "prompt_tokens": 54922,
+      "report_body": "DONE",
+      "touched_files": [
+        "src/ledger.rs"
+      ],
+      "turn_usages": [
+        {
+          "cached_tokens": 2048,
+          "output_tokens": 93,
+          "prompt_tokens": 2320
+        },
+        {
+          "cached_tokens": 2304,
+          "output_tokens": 175,
+          "prompt_tokens": 2783
+        },
+        {
+          "cached_tokens": 2688,
+          "output_tokens": 67,
+          "prompt_tokens": 3265
+        },
+        {
+          "cached_tokens": 3200,
+          "output_tokens": 220,
+          "prompt_tokens": 4058
+        },
+        {
+          "cached_tokens": 3968,
+          "output_tokens": 78,
+          "prompt_tokens": 4904
+        },
+        {
+          "cached_tokens": 4864,
+          "output_tokens": 102,
+          "prompt_tokens": 5106
+        },
+        {
+          "cached_tokens": 4992,
+          "output_tokens": 349,
+          "prompt_tokens": 5732
+        },
+        {
+          "cached_tokens": 5632,
+          "output_tokens": 416,
+          "prompt_tokens": 6032
+        },
+        {
+          "cached_tokens": 6016,
+          "output_tokens": 248,
+          "prompt_tokens": 6489
+        },
+        {
+          "cached_tokens": 6400,
+          "output_tokens": 171,
+          "prompt_tokens": 7001
+        },
+        {
+          "cached_tokens": 6912,
+          "output_tokens": 4,
+          "prompt_tokens": 7232
+        }
+      ],
+      "turns": 11
+    }
+  ],
+  "workers_ok": 3,
+  "workers_spawned": 3
+}

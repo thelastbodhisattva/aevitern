@@ -1,0 +1,268 @@
+{
+  "affinity_pool_keys": [
+    "aevitern-2daf9df43664fedd70349ffe",
+    "aevitern-2f69d72c4ac5037fdac205be",
+    "aevitern-8059e35b55b51226d1d8e299",
+    "aevitern-d7019e563ee96541881f509b"
+  ],
+  "affinity_pool_keys_count": 4,
+  "base_url": "https://api.subq.ai/v1",
+  "benchmark": "live_rust_transport_4m_ladder",
+  "binary_bytes": 4174848,
+  "binary_sha256": "738eacde4c5b9ba2c30f4f84c9902075227056e94a995053b677f910f7fd23e3",
+  "model": "subq-savant-1.5",
+  "tiers": [
+    {
+      "cold_prompt_tokens": 278616,
+      "cold_ttft_s": 24.39,
+      "guard_drift_count": 0,
+      "kv_spill_detector_spills": 0,
+      "mean_warm_ttft_s": 3.11,
+      "prompt_cache_key": "aevitern-2daf9df43664fedd70349ffe",
+      "target_tokens": 250000,
+      "tier": "250K",
+      "ttft_speedup": 7.83,
+      "turns": [
+        {
+          "cached_tokens": 0,
+          "output_tokens": 128,
+          "prompt_tokens": 278616,
+          "raw_hit_pct": 0.0,
+          "rust_kv_efficiency_pct": 0.0,
+          "spill_event": "Cold",
+          "subq_b128_retention_pct": null,
+          "ttft_ms": 24386.68,
+          "turn": 0,
+          "wall_s": 24.39
+        },
+        {
+          "cached_tokens": 278528,
+          "output_tokens": 84,
+          "prompt_tokens": 278635,
+          "raw_hit_pct": 99.96,
+          "rust_kv_efficiency_pct": 99.96,
+          "spill_event": "Cold",
+          "subq_b128_retention_pct": 100.0,
+          "ttft_ms": 3117.38,
+          "turn": 1,
+          "wall_s": 3.16
+        },
+        {
+          "cached_tokens": 278528,
+          "output_tokens": 96,
+          "prompt_tokens": 278658,
+          "raw_hit_pct": 99.95,
+          "rust_kv_efficiency_pct": 99.96,
+          "spill_event": "WarmHit { hit_pct: 99.95334783139188 }",
+          "subq_b128_retention_pct": 100.0,
+          "ttft_ms": 2825.01,
+          "turn": 2,
+          "wall_s": 2.86
+        },
+        {
+          "cached_tokens": 278656,
+          "output_tokens": 99,
+          "prompt_tokens": 278681,
+          "raw_hit_pct": 99.99,
+          "rust_kv_efficiency_pct": 99.97,
+          "spill_event": "WarmHit { hit_pct: 99.99102916955228 }",
+          "subq_b128_retention_pct": 100.0,
+          "ttft_ms": 3399.18,
+          "turn": 3,
+          "wall_s": 3.42
+        }
+      ],
+      "warm_kv_hit_pct": 99.9687
+    },
+    {
+      "cold_prompt_tokens": 964711,
+      "cold_ttft_s": 27.25,
+      "guard_drift_count": 0,
+      "kv_spill_detector_spills": 0,
+      "mean_warm_ttft_s": 2.88,
+      "prompt_cache_key": "aevitern-d7019e563ee96541881f509b",
+      "target_tokens": 1000000,
+      "tier": "1.0M",
+      "ttft_speedup": 9.47,
+      "turns": [
+        {
+          "cached_tokens": 0,
+          "output_tokens": 8,
+          "prompt_tokens": 964711,
+          "raw_hit_pct": 0.0,
+          "rust_kv_efficiency_pct": 0.0,
+          "spill_event": "Cold",
+          "subq_b128_retention_pct": null,
+          "ttft_ms": 27247.45,
+          "turn": 0,
+          "wall_s": 27.29
+        },
+        {
+          "cached_tokens": 964608,
+          "output_tokens": 42,
+          "prompt_tokens": 964733,
+          "raw_hit_pct": 99.99,
+          "rust_kv_efficiency_pct": 99.99,
+          "spill_event": "Cold",
+          "subq_b128_retention_pct": 100.0,
+          "ttft_ms": 2889.25,
+          "turn": 1,
+          "wall_s": 2.92
+        },
+        {
+          "cached_tokens": 964608,
+          "output_tokens": 41,
+          "prompt_tokens": 964756,
+          "raw_hit_pct": 99.98,
+          "rust_kv_efficiency_pct": 99.99,
+          "spill_event": "WarmHit { hit_pct: 99.98465933355169 }",
+          "subq_b128_retention_pct": 100.0,
+          "ttft_ms": 2671.41,
+          "turn": 2,
+          "wall_s": 2.75
+        },
+        {
+          "cached_tokens": 964736,
+          "output_tokens": 41,
+          "prompt_tokens": 964779,
+          "raw_hit_pct": 100.0,
+          "rust_kv_efficiency_pct": 99.99,
+          "spill_event": "WarmHit { hit_pct: 99.99554302073325 }",
+          "subq_b128_retention_pct": 100.0,
+          "ttft_ms": 3073.75,
+          "turn": 3,
+          "wall_s": 3.14
+        }
+      ],
+      "warm_kv_hit_pct": 99.9891
+    },
+    {
+      "cold_prompt_tokens": 1949143,
+      "cold_ttft_s": 53.39,
+      "guard_drift_count": 0,
+      "kv_spill_detector_spills": 0,
+      "mean_warm_ttft_s": 6.1,
+      "prompt_cache_key": "aevitern-2f69d72c4ac5037fdac205be",
+      "target_tokens": 2000000,
+      "tier": "2.0M",
+      "ttft_speedup": 8.76,
+      "turns": [
+        {
+          "cached_tokens": 0,
+          "output_tokens": 8,
+          "prompt_tokens": 1949143,
+          "raw_hit_pct": 0.0,
+          "rust_kv_efficiency_pct": 0.0,
+          "spill_event": "Cold",
+          "subq_b128_retention_pct": null,
+          "ttft_ms": 53388.19,
+          "turn": 0,
+          "wall_s": 53.45
+        },
+        {
+          "cached_tokens": 1949056,
+          "output_tokens": 39,
+          "prompt_tokens": 1949165,
+          "raw_hit_pct": 99.99,
+          "rust_kv_efficiency_pct": 100.0,
+          "spill_event": "Cold",
+          "subq_b128_retention_pct": 100.0,
+          "ttft_ms": 5594.42,
+          "turn": 1,
+          "wall_s": 5.7
+        },
+        {
+          "cached_tokens": 1949056,
+          "output_tokens": 78,
+          "prompt_tokens": 1949188,
+          "raw_hit_pct": 99.99,
+          "rust_kv_efficiency_pct": 99.99,
+          "spill_event": "WarmHit { hit_pct: 99.9932279492794 }",
+          "subq_b128_retention_pct": 100.0,
+          "ttft_ms": 6367.63,
+          "turn": 2,
+          "wall_s": 6.48
+        },
+        {
+          "cached_tokens": 1949184,
+          "output_tokens": 7,
+          "prompt_tokens": 1949211,
+          "raw_hit_pct": 100.0,
+          "rust_kv_efficiency_pct": 100.0,
+          "spill_event": "WarmHit { hit_pct: 99.99861482415191 }",
+          "subq_b128_retention_pct": 100.0,
+          "ttft_ms": 6325.14,
+          "turn": 3,
+          "wall_s": 6.41
+        }
+      ],
+      "warm_kv_hit_pct": 99.9954
+    },
+    {
+      "cold_prompt_tokens": 3599351,
+      "cold_ttft_s": 233.38,
+      "guard_drift_count": 0,
+      "kv_spill_detector_spills": 0,
+      "mean_warm_ttft_s": 62.82,
+      "prompt_cache_key": "aevitern-8059e35b55b51226d1d8e299",
+      "target_tokens": 3700000,
+      "tier": "3.7M",
+      "ttft_speedup": 3.72,
+      "turns": [
+        {
+          "cached_tokens": 0,
+          "output_tokens": 8,
+          "prompt_tokens": 3599351,
+          "raw_hit_pct": 0.0,
+          "rust_kv_efficiency_pct": 0.0,
+          "spill_event": "Cold",
+          "subq_b128_retention_pct": null,
+          "ttft_ms": 233378.67,
+          "turn": 0,
+          "wall_s": 233.51
+        },
+        {
+          "cached_tokens": 0,
+          "output_tokens": 6,
+          "prompt_tokens": 3599373,
+          "raw_hit_pct": 0.0,
+          "rust_kv_efficiency_pct": 0.0,
+          "spill_event": "Cold",
+          "subq_b128_retention_pct": 0.0,
+          "ttft_ms": 166539.45,
+          "turn": 1,
+          "wall_s": 166.63
+        },
+        {
+          "cached_tokens": 3599360,
+          "output_tokens": 7,
+          "prompt_tokens": 3599391,
+          "raw_hit_pct": 100.0,
+          "rust_kv_efficiency_pct": 50.0,
+          "spill_event": "WarmHit { hit_pct: 99.99913874319294 }",
+          "subq_b128_retention_pct": 100.0,
+          "ttft_ms": 11452.06,
+          "turn": 2,
+          "wall_s": 11.65
+        },
+        {
+          "cached_tokens": 3599360,
+          "output_tokens": 7,
+          "prompt_tokens": 3599414,
+          "raw_hit_pct": 100.0,
+          "rust_kv_efficiency_pct": 66.67,
+          "spill_event": "WarmHit { hit_pct: 99.99849975579357 }",
+          "subq_b128_retention_pct": 100.0,
+          "ttft_ms": 10459.91,
+          "turn": 3,
+          "wall_s": 10.68
+        }
+      ],
+      "warm_kv_hit_pct": 66.6661
+    }
+  ],
+  "total_guard_drift_count": 0,
+  "total_kv_spill_detector_spills": 0,
+  "total_wall_s": 694.73,
+  "transport": "evitern_runtime::LlmTransport (compiled Rust release)"
+}

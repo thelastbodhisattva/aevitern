@@ -2225,11 +2225,6 @@ impl LlmTransport {
         req.tools = tools;
         req.prompt_cache_key = Some(prompt_cache_key);
         req.affinity_slot = Some(0);
-        if is_anthropic_thinking {
-            req.temperature = None;
-        } else {
-            req.temperature = Some(0.0);
-        }
         Ok(self.send(prov, role, api_key, &req, dl).await?.usage)
     }
 

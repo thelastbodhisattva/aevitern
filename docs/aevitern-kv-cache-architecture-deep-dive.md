@@ -11,8 +11,10 @@
 
 Prefix KV-cache reuse cuts LLM prefill latency and input token cost, yet coding-agent harnesses often forfeit those gains through silent mid-session prompt mutations, replica spills, idle evictions, and lossy session resumes. This paper documents how `aevitern` (`evitern`) structures client-side prefix invariance across seven Rust layers (`kv_cache.rs`, `optchat.rs`, `transport.rs`, `thinking.rs`, `swarm_exec.rs`, `tui.rs`, `main.rs`), summarizes bounded TLA+ / TLC model checking of its abstract state machines (`0` violations across finite bounds), and reports separated live telemetry on `subq-savant-1.5`:
 - **Stage 1 (`--hermetic` 5-phase `--resume`, `1.4K -> 45.3K` context):** **`94.16%`** overall cached tokens / **`94.33%`** aggregate warm-turn cached tokens (`98.90%-99.02%` on late 36K-45K turns, `100%` retention of prior SubQ 128-token blocks across 4 restarts, `10/10` hidden oracle).
-- **Three-Wave Swarm Bench (`live_subq_v15_swarm_bench.json`, `6bd617e1...`):** **`95.42%`** overall / **`95.55%`** warm (`151.32 s`, `0` spills, `10/10` hidden oracle; model solved directly with `swarm_calls = 0`, whereas the earlier pre-fix run exercised `14` `spawn_agent` calls at `89.26%`/`89.40%`).
-- **Stage 2 (4M streaming scaling ladder, `242K -> 3.64M` tokens):** **`99.94%-99.9965%`** warm KV (`100.00%` rounded at `3,643,013` tokens, **`10.93x`** TTFT speedup, `0` spills; 1 cold + 3 warm turns/tier, single provider/model/trial).
+- **3-Wave Sequential `--resume` Coding Workload (`live_subq_v15_swarm_bench.json`, `6bd617e1...`):** **`95.42%`** overall / **`95.55%`** warm (`151.32 s`, `0` spills, `10/10` hidden oracle; model solved sequentially with `swarm_calls = 0`).
+- **Mandatory 3-Worker Rust Swarm Benchmark (`results/v121/live_rust_mandatory_swarm.json`, `738eacde...`):** **`3/3`** parallel `Builder` workers (`execute_subagent_swarm_hermetic`), **`3/3`** files merged with CAS commit, **`3/3`** `SwarmBoard` contract notes, **`3/3`** oracle tests PASS, `0` `KvSpillDetector` spills, **`2,048`** Turn-0 cross-worker cached tokens via `build_shared_wave_prefix`, **`89.21%`** overall / **`90.40%`** warm KV (`85.02 s`).
+- **Compiled-Rust `LlmTransport` 4M Scaling Ladder (`results/v121/live_rust_transport_4m_ladder.json`, `738eacde...`):** **`99.97%-99.995%`** warm KV (`100.0%` `B=128` retention) at `250K-2.0M` (`7.83x-9.47x` TTFT speedup, `0` guard drifts, `4` dedicated `StickyKeyPool` affinity clients) and **`99.999%`** warm hits (`11.45 s` / `10.46 s` vs `233.38 s` cold) at `3.60M` after `1` observed provider-side T1 cold miss (`166.54 s`).
+- **SubQ Provider-Side Direct-HTTP Control (`results/v120/live_subq_v15_4m_regression.json`, `scripts/bench_subq_v15_4m.py`):** **`99.94%-99.9965%`** warm KV (`100.00%` rounded at `3,643,013` tokens, **`10.93x`** TTFT speedup, `0` `< 95%` script-threshold spills; direct Python `HTTPSConnection` control, 1 cold + 3 warm turns/tier, single trial).
 - **`v0.6.0` Phase 1 (20-turn `300K -> 330K` stress):** **`99.48%`** raw warm KV hit (`0` spills).
 
 ---
@@ -30,7 +32,7 @@ Two distinct ceiling formulas are used and must not be conflated:
 
 ### 1.2 The Seven Real-World Cache Killers
 
-Typical coding agents drop below `70%-85%` KV hit rates because they trigger one or more of seven failure modes:
+Unoptimized coding-agent harnesses lose KV cache reuse when they trigger one or more of seven failure modes:
 
 1. **Dynamic Header Drift:** Injecting wall-clock timestamps, changing working directories, or unsorted MCP tool maps into the system prompt.
 2. **Mid-Session State Mutations:** Updating memory notes, toggling output styles, or reloading MCP schemas inside an active epoch.
@@ -48,8 +50,8 @@ Aevitern eliminates all seven cache killers through seven cooperating layers enf
 
 ![Aevitern Seven-Layer KV-Cache Invariance Stack](../figures/kv_cache_7layer_mechanism.png)
 
-### Layer 1: Canonical Frozen Envelope & `PrefixInvarianceGuard` (`kv_cache.rs`)
-Every prompt serializes deterministically as `[tools_json][system_prompt][frozen_memory_view][sealed_optchat_blocks][raw_followup]` inside `PromptEnvelope`. `PrefixInvarianceGuard` verifies every turn against `expected_header_sha256` and per-block hashes computed with **`blake3::Hasher`** (`hash_hdr` and `feed_blk`; legacy `*_sha256` field/method names emit 64-character lowercase hex BLAKE3 digests). If any caller attempts a mid-epoch mutation, `PrefixDriftBlame` pinpoints the exact offending segment and block index before bytes hit the wire.
+### Layer 1: Canonical Frozen Envelope & Live Per-Block `PrefixInvarianceGuard` (`kv_cache.rs`, `tui.rs`, `session_engine.rs`)
+Every prompt serializes deterministically as `[tools_json][system_prompt][frozen_memory_view][sealed_optchat_blocks][raw_followup]` inside `PromptEnvelope`. `PrefixInvarianceGuard` verifies every turn against `expected_header_sha256` and per-block hashes computed with **`blake3::Hasher`** (`hash_hdr` and `feed_blk`; legacy `*_sha256` field/method names emit 64-character lowercase hex BLAKE3 digests). Both interactive `tui.rs` (populating `sealed_optchat_blocks` on every committed turn, compaction, and fork via `chat_msg_prefix_block`) and headless `SessionEngine::run_until_done` invoke `verify_detailed` before every `LlmTransport::send` call, aborting with `PrefixDriftBlame` (segment + block index) if any mid-epoch mutation occurs.
 
 ### Layer 2: Epoch-Synchronized State Rollover (`EpochCoordinator`, `mcp.rs`, `ledger.rs`)
 Mid-epoch mutations never touch the live prefix:
@@ -62,7 +64,8 @@ Each inference protocol has distinct cache-key and reasoning-continuity rules:
 
 | Protocol (`ProtocolFormat`) | Cache Key / Breakpoint Mechanism | Reasoning Continuity | Keep-Alive Parity |
 | --- | --- | --- | --- |
-| **OpenAI Chat / SubQ** (`open_ai_compatible`) | Byte-identical prefix (`B=128` block hashing) + `prompt_cache_key` | Preserved in message sequence | Minimal 1-token append |
+| **OpenAI Chat** (`open_ai_compatible`) | Byte-identical prefix (provider-specific cache boundaries) + `prompt_cache_key` | Preserved in message sequence | Minimal 1-token append |
+| **SubQ Savant** (`open_ai_compatible`) | Byte-identical prefix (observed `B=128` block hashing) + `prompt_cache_key` | Preserved in message sequence | Minimal 1-token append |
 | **OpenAI Responses** (`open_ai_responses`) | Flat deterministic tool schemas + `prompt_cache_key` | Round-trips `reasoning.encrypted_content` | Exact header match |
 | **Anthropic Messages** (`anthropic_compatible`) | 4-slot `cache_control` breakpoints + opt-in `cache_ttl_1h` (`ttl: "1h"`) | Preserves `thinking`/`redacted_thinking` + signatures across ALL prior turns (`1..N`) | Matches active `thinking` fields |
 | **Native Gemini** (`gemini`) | `systemInstruction` + `cachedContent` | Round-trips `thoughtSignature` + coalesced `functionResponse.name` | Exact instruction match |
@@ -104,10 +107,11 @@ Eight of Aevitern's 19 TLA+ specifications model-check abstract KV-cache state m
 
 All numbers below read verbatim from version-controlled JSON artifacts in `results/v040/`, `results/v060/`, `results/v100/`, and `results/v120/`, with chunk-salted cold `T0` (`cached_tokens = 0`) verified on every scaling tier. The live `subq-savant-1.5` runs are reproducible via [`scripts/bench_subq_v15_4m.py`](../scripts/bench_subq_v15_4m.py).
 
-**Exact Binary Provenance (`results/v120/`):**
+**Exact Binary Provenance (`results/v120/` and `results/v121/`):**
 - Stage 1 `--resume` coding ([`live_subq_v15_stage1_post_resume_fix.json`](../results/v120/live_subq_v15_stage1_post_resume_fix.json)): `5,251,584 B`, SHA-256 `6bd617e1747a409a3b34f865f490eef1ad4d1f91cd1f7c03391487cdd22145c1`.
-- Stage 2 4M scaling ladder ([`live_subq_v15_4m_regression.json`](../results/v120/live_subq_v15_4m_regression.json)): `5,244,928 B`, SHA-256 `ab102c2b408e86bb4e26cf0c193722362c54aabcc9a73a1063673797f45d8c1a` (pre-security-sweep build).
-- Three-wave Swarm bench ([`live_subq_v15_swarm_bench.json`](../results/v120/live_subq_v15_swarm_bench.json)): `5,251,584 B`, SHA-256 `6bd617e1747a409a3b34f865f490eef1ad4d1f91cd1f7c03391487cdd22145c1` (`95.42%` overall / `95.55%` warm, `151.32 s`, `0` spills, `10/10` hidden oracle; `swarm_calls = 0` on direct solve).
+- 3-Wave Sequential `--resume` Coding Workload ([`live_subq_v15_swarm_bench.json`](../results/v120/live_subq_v15_swarm_bench.json)): `5,251,584 B`, SHA-256 `6bd617e1747a409a3b34f865f490eef1ad4d1f91cd1f7c03391487cdd22145c1` (`95.42%` overall / `95.55%` warm, `151.32 s`, `0` spills, `10/10` hidden oracle, `swarm_calls = 0`).
+- SubQ Provider-Side Direct-HTTP Control ([`live_subq_v15_4m_regression.json`](../results/v120/live_subq_v15_4m_regression.json)): Python `http.client.HTTPSConnection` control (`scripts/bench_subq_v15_4m.py`, `< 95%` script spill threshold; Stage 1 binary recorded as `5,244,928 B`, SHA-256 `ab102c2b...`).
+- Mandatory 3-Worker Rust Swarm Benchmark ([`live_rust_mandatory_swarm.json`](../results/v121/live_rust_mandatory_swarm.json)) and Compiled-Rust `LlmTransport` 4M Scaling Ladder ([`live_rust_transport_4m_ladder.json`](../results/v121/live_rust_transport_4m_ladder.json)): compiled release binary `live_rust_kv_and_swarm_bench.exe` (`4,174,848 B`, SHA-256 `738eacde4c5b9ba2c30f4f84c9902075227056e94a995053b677f910f7fd23e3`).
 
 ### 4.1 Stage 1: 5-Phase `--resume` Block Retention (`94.16%` Overall / `94.33%` Warm)
 
@@ -123,18 +127,38 @@ In [`live_subq_v15_stage1_post_resume_fix.json`](../results/v120/live_subq_v15_s
 
 ![Stage 1: 5-Phase Hermetic --resume Coding Run](../figures/v120_stage1_resume_trajectory.png)
 
-### 4.2 Stage 2: 4M-Context Scaling Ladder (`242K` to `3.64M` Live Tokens)
+### 4.2 Stage 2: 4M-Context Scaling (Compiled-Rust `LlmTransport` vs. Direct-HTTP Control)
 
-**Scope & Limitations:** Each tier runs `1` chunk-salted cold turn (`cached_tokens = 0`) followed by `3` warm turns on a single provider/model (`subq-savant-1.5`) in a single trial (no multi-run variance bars). At `3,643,013` tokens, the exact raw warm aggregate ratio is **`99.9965%`** (rounded to `100.00%` in summary tables), consistent with retaining every prior 128-token block.
+**Scope & Attribution:** The earlier `results/v120/live_subq_v15_4m_regression.json` run sends direct Python `http.client.HTTPSConnection` requests (`scripts/bench_subq_v15_4m.py`) without `LlmTransport` or `prompt_cache_key`, measuring SubQ's provider-side prefix cache directly (`< 95%` script spill threshold). The new `results/v121/live_rust_transport_4m_ladder.json` run executes the full compiled-Rust `evitern_runtime::LlmTransport` + `StickyKeyPool` + live `PrefixInvarianceGuard` (`0` drifts across all 16 turns) + `KvSpillDetector` stack up to `3,599,351` tokens:
 
-| Release | Model | Peak Live Tokens | 4M Ladder Warm KV % | Peak TTFT Speedup | Spills | Counterfactual KV Savings |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `v0.4.0` | 5-model gauntlet | `~5.1M` cum. | `98.81%-99.73%` | `728.6x` (`v0.4.0` hash bench) | `0` | `87.10%` `$/pass` vs uncached |
-| `v0.6.0` | `subq-savant-1.4-free` | `3,758,740` | `99.61%-99.99%` | `5.50x` (`98.8 s -> 18.0 s`) | `0` | `100.0%` `B=128` eff. |
-| `v1.0.0` | `subq-savant-1.4` | `3,699,810` | `99.83%-100.00%` | `4.46x` (`94.2 s -> 21.1 s`) | `0` | `67.48%-68.99%` |
-| **`v1.2.0`** | **`subq-savant-1.5`** | **`3,643,013`** | **`99.94%-99.9965%`** (`100.00%` rounded) | **`10.93x`** (`120.5 s -> 11.0 s`) | **`0`** | **`67.49%-68.99%`** |
+| Tier | Compiled-Rust `LlmTransport` (`live_rust_transport_4m_ladder.json`) | Direct-HTTP Control (`live_subq_v15_4m_regression.json`) |
+| --- | --- | --- |
+| **`250K`** | `278,616` cold; **`99.9687%`** warm (`100.0%` `B=128`); `24.39 s -> 3.11 s` (**`7.83x`**); `0` drifts | `242,404` cold; `99.94%` warm; `6.24 s -> 1.85 s` (`3.37x`) |
+| **`1.0M`** | `964,711` cold; **`99.9891%`** warm (`100.0%` `B=128`); `27.25 s -> 2.88 s` (**`9.47x`**); `0` drifts | `983,040` cold; `99.99%` warm; `22.90 s -> 3.60 s` (`6.36x`) |
+| **`2.0M`** | `1,949,143` cold; **`99.9954%`** warm (`100.0%` `B=128`); `53.39 s -> 6.10 s` (**`8.76x`**); `0` drifts | `1,953,792` cold; `99.99%` warm; `54.02 s -> 6.08 s` (`8.88x`) |
+| **`3.7M`** | `3,599,351` cold (`233.38 s`); T1 provider cold miss (`0` cached, `166.54 s`); T2-T3 warm **`99.999%`** (`100.0%` `B=128`, `11.45 s` / `10.46 s` = **`21.3x`** vs cold); `0` drifts | `3,643,013` cold (`120.45 s`); T1-T3 warm **`99.9965%`** (`100.00%` rounded, `11.02 s` mean = **`10.93x`**) |
+
+### 4.3 Mandatory 3-Worker Rust Swarm Benchmark (`live_rust_mandatory_swarm.json`)
+
+Executing `execute_subagent_swarm_hermetic` with 3 parallel `SubagentRole::Builder` workers (`worker-cache`, `worker-planner`, `worker-ledger`) on disjoint `write_paths` (`src/cache.rs`, `src/planner.rs`, `src/ledger.rs`) verified:
+- `3/3` workers `ok`, `3/3` files merged atomically with CAS commit `18f60587b8105014-0000687c-000009`, `3/3` `SwarmBoard` contract notes posted, `3/3` oracle tests PASS (`85.02 s`), `0` `KvSpillDetector` spills.
+- Shared Wave-Prefix Caching (`build_shared_wave_prefix` + `StickyKeyPool::new_shared`): `worker-cache` primed T0 (`2,316` prompt / `0` cached), and sibling workers `worker-planner` (`2,317` prompt / `2,048` cached, **`88.39%`**) and `worker-ledger` (`2,320` prompt / `2,048` cached, **`88.28%`**) hit cache on Turn 0. Aggregate KV hit: **`89.21%`** overall (`163,072 / 182,802`), **`90.40%`** warm.
 
 ![Cross-Version 4M-Context KV-Cache Compilation](../figures/benchmarks_cross_version_kv_scaling.png)
+
+### 4.4 Scenario C: Controlled Cache Continuity Under Real Agent Stress (`C1-C5`)
+
+To isolate harness contributions from provider-side caching, [`live_scenario_c_stress_suite.json`](../results/v121/live_scenario_c_stress_suite.json) (`live_rust_kv_and_swarm_bench.exe --scenario-c`, `4,250,112 B`, SHA-256 `b18492c4186023d921e3a3e1acad43401dd8e8184ba83903968b07f46fdedb42`, `389.79 s`, `0` `PrefixInvarianceGuard` drifts across all 5 experiments) tests Aevitern's compiled Rust stack under repeated trials, process restarts, `240 s` idle pauses, 3-worker fanout, and live `OptChat v2` shadow compaction:
+
+| Experiment | Aevitern (Compiled Rust) | Unoptimized / Control Arm | Measured Harness Contribution |
+| --- | --- | --- | --- |
+| **C1: Repeated Trials (`N=3`, `246K`)** | `99.96% ± 0.00%` warm (`100.00% ± 0.00%` `B=128`), `4.94x ± 0.88x` TTFT, `0` spills | Single-trial baseline | Zero variance in `B=128` retention across repeated runs |
+| **C2: Process Restart (`246K`)** | `99.95%` raw / `100.00%` `B=128`, `2.08 s` TTFT (`0` drifts) | `0.00%` raw / `0.00%` `B=128`, `15.36 s` TTFT | **`+100.00 pp`** `B=128` retention, **`-86.5%`** restart TTFT |
+| **C3: `240 s` Idle Pause (`246K`)** | `99.98%` raw / `100.00%` `B=128` (`1.89 s`), 2x `1`-tok pings | `99.96%` raw / `100.00%` `B=128` (`1.34 s`) | SubQ retains past `240 s`; keep-alive verified at `1` output token/ping (caught & fixed `temperature: 0.0` bug on reasoning models) |
+| **C4: 3-Worker Fanout (`64K`)** | `99.94%` sibling T0, `83.28%` overall, `0` spills (`108.7K` uncached) | `0.00%` sibling T0, `49.97%` overall, `2` spills (`325.3K` uncached) | **`216,528`** uncached tokens saved (**`-66.6%`**), **`0` vs `2`** spills |
+| **C5: `OptChat v2` Epoch Swap (`122K`)** | `100.00%` `B=128` while `Compacting`, `1,060 µs` swap, `99.71%` shrink (`122K -> 351`), `100.00%` E2 warm | Synchronous compaction mutates live prefix | **`0%`** mid-epoch KV penalty during background distillation; `7` lossless SQLite archive entries |
+
+![Scenario C: Controlled Cache Continuity Under Real Agent Harness Stress](../figures/v121_scenario_c_stress_matrix.png)
 
 ---
 
